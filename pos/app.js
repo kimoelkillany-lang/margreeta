@@ -87,6 +87,10 @@
     if (o.channel === 'pickup') return 'Pickup' + (o.customer ? ' · ' + o.customer : '');
     return chanLabel(o.channel) + (o.customer ? ' · ' + o.customer : '');
   }
+  // Orders are shown by customer name, with the order code underneath. No name (old orders): the code.
+  function orderName(o) { return String(o.customer || '').trim() || o.id; }
+  // Where the order is going, without the customer name (the name is shown on its own line).
+  function channelText(o) { return source(Object.assign({}, o, { customer: '' })); }
   function clock(ts) { var d = new Date(ts); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
   // The middle size is saved as 'Medium' (so past orders and dough stock stay correct) but shown to staff as 'Small'.
   var SIZE_LABEL = { Medium: 'Small' };
@@ -282,6 +286,7 @@
       return h('div', { className: 'scrim' }, h('div', { className: 'sheet ps-card paid', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Paid' },
         h(M.Ribbon, { words: done[0].method === 'later' ? ['Pay later'] : ['Paid', 'Grazie'], repeat: 8 }),
         h('div', { className: 'paid-body' },
+          orderName(props.order) !== props.orderId ? h('div', { className: 'title ps-up' }, orderName(props.order)) : null,
           h('div', { className: 'order-no' }, props.orderId),
           done[0].method === 'later' ? h(React.Fragment, null,
             h('div', { className: 'sticker', style: { color: 'var(--ink-muted)' } }, 'TO PAY LATER'),
@@ -425,7 +430,7 @@
     function send() {
       if (!validate()) return;
       var o = buildOrder(true); saveOrder(o);
-      toast(o.id + ' sent to the kitchen'); lsSet('mg-pos-draft-meta', { channel: draft.channel }); setDraft(emptyDraft()); sel[1](null);
+      toast(orderName(o) + (orderName(o) !== o.id ? ' (' + o.id + ')' : '') + ' sent to the kitchen'); lsSet('mg-pos-draft-meta', { channel: draft.channel }); setDraft(emptyDraft()); sel[1](null);
     }
     function charge() { if (!validate()) return; var o = buildOrder(false); if (!draft.id) set({ id: o.id }); pay[1](o); }
     function onPayLater(d) {
@@ -454,7 +459,7 @@
       h('aside', { className: 'rail ps-card', ref: railRef, 'aria-label': 'Current order' },
         h('div', { className: 'rail-head' },
           h('div', { className: 'rail-title' },
-            h('span', { className: 'title ps-up' }, draft.id ? draft.id : 'New order'),
+            draft.id ? h('span', { className: 'ps-col', style: { gap: '0', minWidth: 0 } }, h('span', { className: 'title ps-up' }, orderName(draft)), orderName(draft) !== draft.id ? h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, draft.id) : null) : h('span', { className: 'title ps-up' }, 'New order'),
             existing ? h(M.StatusBadge, { status: existing.paid ? 'paid' : existing.status === 'ready' ? 'ready' : existing.status === 'kitchen' ? 'firing' : 'neutral' }, existing.paid ? 'Paid' : existing.status === 'kitchen' ? 'In kitchen' : existing.status === 'ready' ? 'Ready' : 'Open') : null),
           h('div', { className: 'chan-row', role: 'radiogroup', 'aria-label': 'Channel' }, CHANNELS.filter(function (c) { return COUNTER_CHANNELS.indexOf(c[0]) >= 0; }).sort(function (a, b) { return COUNTER_CHANNELS.indexOf(a[0]) - COUNTER_CHANNELS.indexOf(b[0]); }).map(function (c) {
             return h('button', { key: c[0], role: 'radio', 'aria-checked': draft.channel === c[0] ? 'true' : 'false', className: 'chan ps-press', onClick: function () { set({ channel: c[0] }); } }, c[1]);
@@ -503,9 +508,9 @@
       });
       var newish = !isReady && since < 60;
       return h('div', { key: o.id, className: 'ticket-wrap' },
-        h(M.KitchenTicket, { number: o.id, source: source(o), minutes: Math.floor(since / 60), seconds: Math.floor(since % 60), status: isReady ? 'ready' : newish ? 'new' : 'firing', items: items,
+        h(M.KitchenTicket, { number: orderName(o), source: (String(o.customer || '').trim() ? o.id + ' · ' : '') + channelText(o), minutes: Math.floor(since / 60), seconds: Math.floor(since % 60), status: isReady ? 'ready' : newish ? 'new' : 'firing', items: items,
           onBump: function () { var n = clone(o); if (isReady) { n.status = 'kitchen'; delete n.readyAt; } else { n.status = 'ready'; n.readyAt = Date.now(); } saveOrder(n); } }),
-        isReady ? h(M.Button, { variant: 'primary', block: true, onClick: function () { var n = clone(o); n.status = 'done'; n.doneAt = Date.now(); saveOrder(n); toast(o.id + (o.channel === 'delivery' ? ' out for delivery' : ' handed over')); } }, o.channel === 'delivery' ? 'Out for delivery' : 'Picked up') : null,
+        isReady ? h(M.Button, { variant: 'primary', block: true, onClick: function () { var n = clone(o); n.status = 'done'; n.doneAt = Date.now(); saveOrder(n); toast(orderName(o) + (o.channel === 'delivery' ? ' out for delivery' : ' handed over')); } }, o.channel === 'delivery' ? 'Out for delivery' : 'Picked up') : null,
         !o.paid ? h('div', { className: 'unpaid sticker' }, o.payLater ? 'PAY LATER' : 'NOT PAID YET') : null);
     }
     return h('div', { className: 'kitchen' },
@@ -592,7 +597,7 @@
           drinkRows.length ? h(Breakdown, { title: 'Drinks', cols: ['Drink', 'Qty', 'EGP'], rows: drinkRows.map(function (r) { return { cells: [r.name, r.qty, fmt(r.rev)] }; }) }) : null)),
       unpaid.length || voided.length ? h('div', { className: 'ps-card flag-card' },
         unpaid.length ? h('div', null, h('span', { className: 'title ps-up' }, 'Not paid yet · ' + egp(unpaidV)), h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Not counted in paid revenue. Take payment or void them before closing the month.'),
-          h('div', { className: 'flag-ids' }, unpaid.map(function (o) { return h('button', { key: o.id, className: 'chip ps-press', onClick: function () { props.focus(o.id); } }, h('span', { className: 'order-no', style: { fontSize: '14px' } }, o.id), h('span', { className: 'chip-p' }, fmt(orderTotal(o)))); }))) : null,
+          h('div', { className: 'flag-ids' }, unpaid.map(function (o) { return h('button', { key: o.id, className: 'chip ps-press', onClick: function () { props.focus(o.id); } }, h('span', { className: 'ps-col', style: { gap: '0', alignItems: 'flex-start' } }, h('span', null, orderName(o)), orderName(o) !== o.id ? h('span', { className: 'meta', style: { fontSize: '11px' } }, o.id) : null), h('span', { className: 'chip-p' }, fmt(orderTotal(o)))); }))) : null,
         voided.length ? h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, voided.length + ' voided order' + (voided.length > 1 ? 's' : '') + ' (' + egp(voided.reduce(function (a, o) { return a + orderTotal(o); }, 0)) + ') left out of every total above.') : null) : null,
       h('div', { className: 'export-row' },
         h(M.Button, { icon: 'receipt', onClick: function () { props.exportCsv(label); }, disabled: !all.length }, 'Export ' + MONTHS[ym[1]] + ' to spreadsheet'),
@@ -655,8 +660,8 @@
         var s = st(o), isOpen = open[0] === o.id;
         return h('div', { key: o.id, id: 'o-' + o.id, className: 'orow' + (isOpen ? ' open' : '') },
           h('button', { className: 'orow-main', onClick: function () { open[1](isOpen ? null : o.id); }, 'aria-expanded': isOpen },
-            h('span', { className: 'order-no' }, o.id),
-            h('span', { className: 'meta o-src' }, (range[0] === 'month' ? new Date(o.createdAt).getDate() + ' ' + MONTHS[new Date(o.createdAt).getMonth()].slice(0, 3) + ' ' : '') + clock(o.createdAt) + ' · ' + source(o)),
+            h('span', { className: 'o-name' }, h('span', { className: 'item o-who' }, orderName(o)), orderName(o) !== o.id ? h('span', { className: 'order-no o-code' }, o.id) : null),
+            h('span', { className: 'meta o-src' }, (range[0] === 'month' ? new Date(o.createdAt).getDate() + ' ' + MONTHS[new Date(o.createdAt).getMonth()].slice(0, 3) + ' ' : '') + clock(o.createdAt) + ' · ' + channelText(o)),
             h('span', { className: 'o-tags' }, h(M.StatusBadge, { status: s[0] }, s[1]), o.status !== 'void' ? h(M.StatusBadge, { status: o.paid ? 'paid' : 'held', noIcon: !o.paid }, o.paid ? PAY_LABEL[(o.payment && o.payment.method) || 'cash'] : o.payLater ? 'Pay later' : 'Unpaid') : null),
             h('span', { className: 'price o-tot' }, fmt(orderTotal(o)))),
           isOpen ? h('div', { className: 'orow-detail' },
@@ -667,7 +672,7 @@
             h('div', { className: 'o-actions' },
               !o.paid && o.status !== 'void' ? h(M.Button, { onClick: function () { props.openInCounter(o); } }, 'Open in counter') : null,
               !o.paid && o.status !== 'void' ? h(M.Button, { variant: 'primary', onClick: function () { paying[1](o); } }, 'Take payment') : null,
-              o.status !== 'void' && !o.paid ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { var n = clone(o); n.status = 'void'; saveOrder(n); toast(o.id + ' voided'); } }, 'Void order') : null)) : null);
+              o.status !== 'void' && !o.paid ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { var n = clone(o); n.status = 'void'; saveOrder(n); toast(orderName(o) + ' voided'); } }, 'Void order') : null)) : null);
       }) : h('div', { className: 'empty' }, h('div', { className: 'note', style: { color: 'var(--brand-red)' } }, 'no orders here yet'), h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, range[0] === 'today' ? 'Ring one up on the Counter and send it to the kitchen.' : 'Nothing was rung up in ' + MONTHS[ym[0][1]] + '.'))),
       h('div', { className: 'danger-zone' }, confirm[0] ?
         h(React.Fragment, null, h('span', { className: 'body' }, 'Delete all ' + list.length + ' orders, from every month and every screen? This can\'t be undone.'), h(M.Button, { variant: 'danger', onClick: function () { deleteAll(); confirm[1](false); toast('All test orders cleared'); } }, 'Delete all'), h(M.Button, { variant: 'quiet', onClick: function () { confirm[1](false); } }, 'Keep them')) :
@@ -732,8 +737,8 @@
               var on = ticked(o);
               return h('label', { key: o.id, className: 'settle-row' + (on ? '' : ' settle-keep') },
                 h('input', { type: 'checkbox', checked: on, onChange: function () { var x = Object.assign({}, skip[0]); x[o.id] = on; skip[1](x); } }),
-                h('span', { className: 'order-no', style: { fontSize: '14px' } }, o.id),
-                h('span', { className: 'meta settle-who' }, d8(o.createdAt) + ' · ' + (o.customer || 'no name') + ' · ' + chanLabel(o.channel)),
+                h('span', { className: 'o-name' }, h('span', { className: 'item o-who' }, orderName(o)), orderName(o) !== o.id ? h('span', { className: 'order-no o-code' }, o.id) : null),
+                h('span', { className: 'meta settle-who' }, d8(o.createdAt) + ' · ' + chanLabel(o.channel)),
                 h('span', { className: 'sticker' }, on ? 'MARK PAID' : 'KEEP UNPAID'),
                 h('span', { className: 'price' }, fmt(orderTotal(o))));
             })),

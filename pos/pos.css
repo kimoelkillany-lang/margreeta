@@ -372,3 +372,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .settle-who { color: var(--ink-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settle-keep { background: var(--gold); color: var(--on-gold); }
 .settle-keep .settle-who { color: var(--on-gold); }
+/* orders shown by customer name, code underneath */
+.o-name { display: flex; flex-direction: column; gap: 0; min-width: 0; max-width: 260px; }
+.o-who { text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.o-code { font-size: 13px; line-height: 16px; color: var(--ink-muted); font-weight: 400; }
