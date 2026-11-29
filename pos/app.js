@@ -122,7 +122,7 @@
   var Store = { mode: 'connecting', orders: {}, soldOut: {}, dough: null, payOpen: 0, db: null, subs: [], live: {}, older: {}, loaded: {}, since: 0, fromCache: true, unsub: [] };
   function emit() { Store.subs.forEach(function (f) { f(); }); }
   function useStore() { var s = useState(0); useEffect(function () { var f = function () { s[1](function (x) { return x + 1; }); }; Store.subs.push(f); return function () { Store.subs = Store.subs.filter(function (g) { return g !== f; }); }; }, []); return Store; }
-  function loadLocal() { Store.orders = lsGet('mg-pos-orders', {}); Store.soldOut = lsGet('mg-pos-soldout', {}); Store.dough = lsGet('mg-pos-dough', null); }
+  function loadLocal() { Store.orders = lsGet('mg-pos-orders', {}); Store.soldOut = lsGet('mg-pos-soldout', {}); Store.dough = lsGet('mg-pos-dough', null); Store.doughWaste = lsGet('mg-pos-dough-waste', {}); }
   function goLocal() { stopStore(); Store.db = null; Store.mode = 'local'; loadLocal(); emit(); }
   function mergeOrders() { Store.orders = Object.assign({}, Store.older, Store.live); }
   function updateMode() { if (!Store.db) return; Store.mode = navigator.onLine && !Store.fromCache ? 'live' : 'offline'; }
@@ -147,6 +147,8 @@
     Store.unsub.push(db.doc('menu/state').onSnapshot(function (s) { Store.soldOut = (s.exists && s.data().soldOut) || {}; emit(); }, function () {}));
     Store.dough = null;
     Store.unsub.push(db.doc('menu/dough').onSnapshot(function (s) { Store.dough = s.exists ? s.data() : null; emit(); }, function () {}));
+    Store.doughWaste = {};
+    Store.unsub.push(db.doc('menu/dough-waste').onSnapshot(function (s) { Store.doughWaste = s.exists ? s.data() : {}; emit(); }, function () {}));
   }
   /* Load an older month (before the live window) for the Month report. */
   function ensureMonth(ym) {
@@ -190,6 +192,16 @@
     Store.dough = d; emit();
     if (Store.db) { var patch = { updatedAt: Date.now() }; keys.forEach(function (k) { patch[k] = firebase.firestore.FieldValue.increment(delta[k]); }); Store.db.doc('menu/dough').set(patch, { merge: true }).catch(function () { toast('Could not update the dough stock.'); }); }
     else lsSet('mg-pos-dough', d);
+  }
+  // Wasted dough: taken out of the stock and counted per day in menu/dough-waste.
+  function dayKey(ts) { var d = new Date(ts == null ? Date.now() : ts); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function wastedOn(key, size) { var d = (Store.doughWaste || {})[key]; return d && d[size] ? Number(d[size]) : 0; }
+  function wastedInMonth(ym, size) { var pre = ym[0] + '-' + String(ym[1] + 1).padStart(2, '0') + '-'; return Object.keys(Store.doughWaste || {}).filter(function (k) { return k.indexOf(pre) === 0; }).reduce(function (a, k) { return a + wastedOn(k, size); }, 0); }
+  function wasteDough(size, n) {
+    var a = {}; a[size] = -n; changeDough(a);
+    var key = dayKey(), w = Object.assign({}, Store.doughWaste); w[key] = Object.assign({}, w[key]); w[key][size] = Number(w[key][size] || 0) + n; Store.doughWaste = w; emit();
+    if (Store.db) { var patch = {}; patch[key] = {}; patch[key][size] = firebase.firestore.FieldValue.increment(n); Store.db.doc('menu/dough-waste').set(patch, { merge: true }).catch(function () { toast('Could not save the wasted dough.'); }); }
+    else lsSet('mg-pos-dough-waste', w);
   }
   function setDough(size, n) {
     var d = Object.assign({ Mini: 0, Medium: 0, Regular: 0 }, Store.dough); d[size] = n; Store.dough = d; emit();
@@ -327,17 +339,38 @@
 
   /* ------------------------------------------------------------------ dough stock row, edit sheet and out-of-dough alarm */
   function DoughBar() {
-    var S = useStore(), edit = useState(null);
+    var S = useStore(), edit = useState(null), waste = useState(null), today = dayKey();
     return h('div', { className: 'dough-bar' },
       h('span', { className: 'sticker sec-label' }, 'Dough in stock · tap to update'),
       h('div', { className: 'dough-row' }, DOUGH_SIZES.map(function (size) {
-        var n = doughLeft(size), st = n == null ? '' : n <= 0 ? 'out' : n <= DOUGH_LOW ? 'low' : '';
-        return h('button', { key: size, type: 'button', className: 'dough ps-card ps-press' + (st ? ' dough-' + st : ''), onClick: function () { edit[1](size); }, 'aria-label': sizeName(size) + ' dough, ' + (n == null ? 'not set' : n + ' left') + '. Tap to update.' },
+        var n = doughLeft(size), st = n == null ? '' : n <= 0 ? 'out' : n <= DOUGH_LOW ? 'low' : '', wasted = wastedOn(today, size);
+        return h('div', { key: size, className: 'dough-cell' }, h('button', { type: 'button', className: 'dough ps-card ps-press' + (st ? ' dough-' + st : ''), onClick: function () { edit[1](size); }, 'aria-label': sizeName(size) + ' dough, ' + (n == null ? 'not set' : n + ' left') + '. Tap to update.' },
           h('span', { className: 'sticker' }, sizeName(size)),
           h('span', { className: 'amount dough-n' }, n == null ? '—' : n),
-          h('span', { className: 'meta' }, n == null ? 'tap to set' : n <= 0 ? 'out of stock' : n <= DOUGH_LOW ? 'running low' : 'left'));
+          h('span', { className: 'meta' }, n == null ? 'tap to set' : n <= 0 ? 'out of stock' : n <= DOUGH_LOW ? 'running low' : 'left')),
+          h('button', { type: 'button', className: 'dough-waste ps-press', onClick: function () { waste[1](size); }, 'aria-label': 'Wasted ' + sizeName(size) + ' dough' + (wasted ? ', ' + wasted + ' today' : ''), title: 'Wasted dough' },
+            h(TrashIcon), wasted ? h('span', { className: 'dough-waste-n' }, wasted) : null));
       })),
-      edit[0] ? h(DoughSheet, { size: edit[0], onClose: function () { edit[1](null); } }) : null);
+      edit[0] ? h(DoughSheet, { size: edit[0], onClose: function () { edit[1](null); } }) : null,
+      waste[0] ? h(WasteSheet, { size: waste[0], onClose: function () { waste[1](null); } }) : null);
+  }
+  function TrashIcon() {
+    return h('svg', { className: 'ps-icon ps-icon-lg', viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      h('path', { d: 'M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9M6.7 7v4.5M9.3 7v4.5' }));
+  }
+  function WasteSheet(props) {
+    var v = useState('1'), n = Number(v[0] || 0), now = doughLeft(props.size), today = wastedOn(dayKey(), props.size);
+    useEffect(function () { var f = function (e) { if (e.key === 'Escape') props.onClose(); }; window.addEventListener('keydown', f); return function () { window.removeEventListener('keydown', f); }; }, []);
+    return h('div', { className: 'scrim', onClick: function (e) { if (e.target === e.currentTarget) props.onClose(); } },
+      h('div', { className: 'sheet ps-card dough-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Wasted ' + sizeName(props.size) + ' dough' },
+        h('div', { className: 'sheet-head' },
+          h('div', { className: 'ps-col', style: { gap: '2px' } }, h('h2', { className: 'title ps-up', style: { margin: 0 } }, 'Wasted ' + sizeName(props.size) + ' dough'),
+            h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'In stock now: ' + (now == null ? 'not set yet' : now) + ' · wasted today: ' + today)),
+          h('button', { className: 'close ps-press', onClick: props.onClose, 'aria-label': 'Close' }, h(M.Icon, { name: 'x', large: true }))),
+        h('div', { className: 'sheet-sec' }, h(M.Keypad, { mode: 'qty', value: v[0], onChange: v[1], label: 'Balls thrown away' })),
+        h('div', { className: 'sheet-foot dough-actions' },
+          h(M.Button, { variant: 'danger', size: 'lg', disabled: !n, onClick: function () { wasteDough(props.size, n); toast(n + ' ' + sizeName(props.size) + ' dough marked as wasted'); props.onClose(); } },
+            'Waste ' + (n || '') + (now != null && n ? ' · stock ' + now + ' → ' + (now - n) : '')))));
   }
   function DoughSheet(props) {
     var v = useState(''), n = Number(v[0] || 0), now = doughLeft(props.size);
@@ -594,6 +627,8 @@
             rows: ['cash', 'card', 'instapay'].filter(function (m) { return pay[m]; }).map(function (m) { return { cells: [PAY_LABEL[m], pay[m].n, fmt(pay[m].v)] }; }).concat(s.paid.length ? [{ total: true, cells: ['Total', s.paid.length, fmt(s.revenue)] }] : []) }),
           h(Breakdown, { title: 'Channels', cols: ['Channel', 'Orders', 'EGP'],
             rows: CHANNELS.filter(function (c) { return chan[c[0]]; }).map(function (c) { return { cells: [c[1], chan[c[0]].n, fmt(chan[c[0]].v)] }; }) }),
+          DOUGH_SIZES.some(function (k) { return wastedInMonth(ym, k); }) ? h(Breakdown, { title: 'Dough wasted', note: 'balls thrown away', cols: ['Size', 'Balls'],
+            rows: DOUGH_SIZES.filter(function (k) { return wastedInMonth(ym, k); }).map(function (k) { return { cells: [sizeName(k), wastedInMonth(ym, k)] }; }).concat([{ total: true, cells: ['Total', DOUGH_SIZES.reduce(function (a, k) { return a + wastedInMonth(ym, k); }, 0)] }]) }) : null,
           drinkRows.length ? h(Breakdown, { title: 'Drinks', cols: ['Drink', 'Qty', 'EGP'], rows: drinkRows.map(function (r) { return { cells: [r.name, r.qty, fmt(r.rev)] }; }) }) : null)),
       unpaid.length || voided.length ? h('div', { className: 'ps-card flag-card' },
         unpaid.length ? h('div', null, h('span', { className: 'title ps-up' }, 'Not paid yet · ' + egp(unpaidV)), h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Not counted in paid revenue. Take payment or void them before closing the month.'),
