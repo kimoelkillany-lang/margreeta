@@ -6,6 +6,11 @@ const PROMO_CODES = [
   { code: 'LOYAL10', pct: 0.1 },
 ];
 const COMPOUNDS = ['Mountain View Chillout Park', 'Grand Heights', 'Nyoum', 'Mountain View iCity', 'Green 5', 'SODIC October Plaza', 'Kayan'];
+const DELIVERY_FEES = {
+  'Grand Heights': 20,
+  'Mountain View Chillout Park': 30,
+  'Mountain View iCity': 30,
+};
 // TODO: replace with your Google Apps Script Web App URL (Deploy > New deployment > Web app), see google-apps-script/order-logger.gs
 const ORDER_LOG_ENDPOINT = 'https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec';
 
@@ -98,7 +103,8 @@ function GenZCart(){
   const matchedPromo = PROMO_CODES.find(p => new RegExp('\\b' + p.code + '\\b', 'i').test(form.notes));
   const promoApplied = !!matchedPromo;
   const discount = promoApplied ? Math.round(total * matchedPromo.pct) : 0;
-  const finalTotal = total - discount;
+  const deliveryFee = fulfillment === 'delivery' ? (DELIVERY_FEES[form.compound] || 0) : 0;
+  const finalTotal = total - discount + deliveryFee;
   const count = items.reduce((s,i) => s + i.qty, 0);
   const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }));
   const inputStyle = { width: '100%', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--border-hairline-soft)', fontFamily: 'var(--font-body)', fontSize: 15, background: '#fff', color: 'var(--ink-black)', marginTop: 6 };
@@ -127,8 +133,11 @@ function GenZCart(){
       lines.push(`${i.qty}x ${i.name} — ${i.price * i.qty} EGP`);
       if (i.extras && i.extras.length > 0) lines.push(`   + ${i.extras.map(e => e.name).join(', ')}`);
     });
-    if (promoApplied) {
-      lines.push('', `Subtotal: ${total} EGP`, `Promo ${matchedPromo.code} (-${Math.round(matchedPromo.pct * 100)}%): -${discount} EGP`, `Total: ${finalTotal} EGP`, '');
+    if (promoApplied || deliveryFee > 0) {
+      lines.push('', `Subtotal: ${total} EGP`);
+      if (promoApplied) lines.push(`Promo ${matchedPromo.code} (-${Math.round(matchedPromo.pct * 100)}%): -${discount} EGP`);
+      if (deliveryFee > 0) lines.push(`Delivery fee (${form.compound}): +${deliveryFee} EGP`);
+      lines.push(`Total: ${finalTotal} EGP`, '');
     } else {
       lines.push('', `Total: ${total} EGP`, '');
     }
@@ -158,6 +167,7 @@ function GenZCart(){
         subtotal: total,
         promoCode: promoApplied ? matchedPromo.code : '',
         discount,
+        deliveryFee,
         total: finalTotal,
         fulfillment,
         address: form.address,
@@ -192,7 +202,7 @@ function GenZCart(){
         customer: `${form.firstName} ${form.lastName}`.trim().slice(0, 80), phone: form.phone.trim().slice(0, 20),
         compound: isDelivery ? form.compound.slice(0, 80) : '', unit: isDelivery ? form.address.trim().slice(0, 200) : '',
         fulfillment, pickupTime: isDelivery ? '' : form.pickupTime.trim().slice(0, 40), notes: form.notes.trim().slice(0, 300),
-        websitePayment: paymentMethod, promoCode: promoApplied ? matchedPromo.code : '', discount, total: finalTotal, lang, lines,
+        websitePayment: paymentMethod, promoCode: promoApplied ? matchedPromo.code : '', discount, deliveryFee, total: finalTotal, lang, lines,
       });
     } catch (e) {}
   };
@@ -316,6 +326,12 @@ function GenZCart(){
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-body)', fontSize: 13, color: 'var(--brand-red)', fontWeight: 600 }}>
                     <span>{t('cart.promoApplied', { code: matchedPromo.code, pct: Math.round(matchedPromo.pct * 100) })}</span>
                     <span>−{discount} {t('dish.priceUnit')}</span>
+                  </div>
+                )}
+                {deliveryFee > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-body)', fontSize: 13, color: 'var(--text-muted-on-light)' }}>
+                    <span>{t('cart.deliveryFee')}</span>
+                    <span>+{deliveryFee} {t('dish.priceUnit')}</span>
                   </div>
                 )}
                 <div className="gz-cart-total" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '10px 0', fontFamily: 'var(--font-body)', fontWeight: 700, fontSize: 16, color: 'var(--ink-black)' }}>
