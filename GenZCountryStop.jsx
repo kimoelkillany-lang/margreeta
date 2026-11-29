@@ -114,7 +114,7 @@ function GenZDishCard({ dish, country, isSoloDish }) {
   const extrasTotal = chosenExtras.reduce((s, e) => s + e.price, 0);
   const basePrice = hasSizes ? (selectedSize ? selectedSize.price : null) : dish.price;
   const totalPrice = basePrice == null ? null : basePrice + extrasTotal;
-  const orderingClosed = window.MARGREETA_ORDERING_OPEN === false; // site-status.js
+  const orderingClosed = window.isMargreetaOrderingClosed(); // manually, or outside working hours (site-status.js)
   const canAdd = (!hasSizes || !!selectedSize) && !dish.comingSoon && !dish.outOfStock && !orderingClosed;
   const priceDisplay = totalPrice != null
     ? `${totalPrice} ${t('dish.priceUnit')}`
