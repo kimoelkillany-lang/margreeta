@@ -52,6 +52,15 @@ Nothing extra to set up: once steps 1–5 are done, the website reads the same `
 - The rules let the public website **only add new, unpaid kitchen orders**. It can't read, change or delete any order.
 - Website orders use Firebase's own clock, so a customer's phone with the wrong time doesn't mess up the kitchen timer.
 
+## Land partner (read-only Sales view, 10% share)
+1. Firebase console → **Authentication → Users → Add user** → email `partner@margreeta.com` and a password for him.
+2. Firestore Database → **Rules** → paste the whole `firebase/firestore.rules` again → **Publish**
+   (the rules give his login read-only access to the `sales` collection and nothing else).
+3. Send him **https://margreeta.com/pos/** with that email and password.
+He sees month by month: paid sales, his 10%, sales per day and every order's code, time, items, payment method and amount,
+and can download it as a spreadsheet. He never sees customer names, phones, addresses or notes, and cannot change anything.
+To use a different email for him, change it in `firebase/firestore.rules` (isPartner) and in `pos/app.js` (PARTNER_EMAILS).
+
 ## Notes
 - Orders are stored in `orders/{id}` and the sold-out list in `menu/state`, with the same fields as before.
   The one difference: Firestore can't store a list inside a list, so a line's `extras` are saved as

@@ -12,6 +12,13 @@ service cloud.firestore {
         && request.auth.token.email in ['staff@margreeta.com'];
     }
 
+    // Land partner: may only READ the sales copies (amounts and items, no customer details). Cannot change anything.
+    // Add or change the partner's login email here and in pos/app.js (PARTNER_EMAILS), then Publish.
+    function isPartner() {
+      return request.auth != null
+        && request.auth.token.email in ['partner@margreeta.com'];
+    }
+
     // Short text field check: missing, or text no longer than n characters.
     function shortText(d, k, n) {
       return !(k in d) || (d[k] is string && d[k].size() <= n);
@@ -42,6 +49,12 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow read, update, delete: if isStaff();
       allow create: if isStaff() || isWebsiteOrder(orderId);
+    }
+
+    // sales/{orderId}: a copy of each order without personal details, for the partner's Sales view.
+    match /sales/{orderId} {
+      allow read: if isStaff() || isPartner();
+      allow write: if isStaff();
     }
 
     // menu/state holds the sold-out list.
