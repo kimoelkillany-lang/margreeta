@@ -611,7 +611,7 @@
     return '﻿' + rows.map(function (r) { return r.map(esc).join(','); }).join('\r\n');
   }
   function Orders(props) {
-    var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null);
+    var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null), settle = useState(false);
     var range = useState(lsGet('mg-pos-range', 'today'));
     var now = new Date(), ym = useState([now.getFullYear(), now.getMonth()]);
     useEffect(function () { if (range[0] === 'month') ensureMonth(ym[0]); }, [range[0], ym[0][0], ym[0][1]]);
@@ -671,9 +671,75 @@
       }) : h('div', { className: 'empty' }, h('div', { className: 'note', style: { color: 'var(--brand-red)' } }, 'no orders here yet'), h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, range[0] === 'today' ? 'Ring one up on the Counter and send it to the kitchen.' : 'Nothing was rung up in ' + MONTHS[ym[0][1]] + '.'))),
       h('div', { className: 'danger-zone' }, confirm[0] ?
         h(React.Fragment, null, h('span', { className: 'body' }, 'Delete all ' + list.length + ' orders, from every month and every screen? This can\'t be undone.'), h(M.Button, { variant: 'danger', onClick: function () { deleteAll(); confirm[1](false); toast('All test orders cleared'); } }, 'Delete all'), h(M.Button, { variant: 'quiet', onClick: function () { confirm[1](false); } }, 'Keep them')) :
+        h('button', { className: 'link', onClick: function () { settle[1](true); } }, 'Mark unpaid orders as paid…'),
         list.length ? h('button', { className: 'link', onClick: function () { confirm[1](true); } }, 'Clear all test orders') : null),
       props.user ? h('div', { className: 'danger-zone' }, h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Signed in as ' + props.user), h('button', { className: 'link', onClick: props.onSignOut }, 'Sign out')) : null,
+      settle[0] ? h(SettleSheet, { onClose: function () { settle[1](false); } }) : null,
       paying[0] ? h(PaySheet, { order: paying[0], orderId: paying[0].id, sourceText: source(paying[0]), sentNote: '', onPaid: function (res, d) { var n = takeDough(applyDiscount(clone(paying[0]), d)); n.paid = true; n.paidAt = Date.now(); n.payment = res; if (n.status === 'open') n.status = 'done'; saveOrder(n); }, onClose: function () { paying[1](null); } }) : null);
+  }
+
+  /* ------------------------------------------------------------------ mark unpaid orders as paid (settle up) */
+  // Lists every unpaid order (all months). Orders for the names in "Keep unpaid" start unticked.
+  // Ticked orders are marked paid on their own order date, with the chosen method. Dough is not touched.
+  function normName(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function keepMatch(customer, keep) {
+    var c = normName(customer); if (!c) return false;
+    return keep.split(/[,\n]/).map(normName).filter(Boolean).some(function (k) { return k.split(' ').every(function (w) { return c.indexOf(w) >= 0; }); });
+  }
+  function SettleSheet(props) {
+    var S = useStore(), loaded = useState(null), keep = useState('Hisham Abbas'), method = useState('cash'), skip = useState({}), busy = useState(false), done = useState(null);
+    useEffect(function () {
+      var local = Object.keys(Store.orders).map(function (k) { return Store.orders[k]; });
+      if (!Store.db) { loaded[1](local.filter(function (o) { return !o.paid; })); return; }
+      Store.db.collection('orders').where('paid', '==', false).get().then(function (snap) {
+        var all = {}; snap.docs.forEach(function (d) { all[d.id] = fromDb(d.data()); });
+        local.forEach(function (o) { if (!o.paid) all[o.id] = o; else delete all[o.id]; });
+        loaded[1](Object.keys(all).map(function (k) { return all[k]; }));
+      }).catch(function () { toast('Couldn’t load all unpaid orders. Check the connection.'); props.onClose(); });
+    }, []);
+    var rows = (loaded[0] || []).filter(function (o) { return o.status !== 'void' && !o.paid; }).sort(function (a, b) { return a.createdAt - b.createdAt; });
+    function ticked(o) { return skip[0][o.id] != null ? !skip[0][o.id] : !keepMatch(o.customer, keep[0]); }
+    var chosen = rows.filter(ticked), sum = chosen.reduce(function (a, o) { return a + orderTotal(o); }, 0);
+    function apply() {
+      busy[1](true);
+      Promise.all(chosen.map(function (o) {
+        var n = clone(o), t = orderTotal(o);
+        n.paid = true; n.paidAt = o.createdAt; n.payment = { method: method[0], tendered: t, change: 0, settled: true }; n.settledAt = Date.now();
+        if (n.status === 'open') n.status = 'done';
+        return saveOrder(n);
+      })).then(function () { done[1](chosen.length); toast(chosen.length + ' orders marked paid'); });
+    }
+    function d8(ts) { var d = new Date(ts); return d.getDate() + ' ' + MONTHS[d.getMonth()].slice(0, 3); }
+    return h('div', { className: 'scrim', onClick: function (e) { if (e.target === e.currentTarget && !busy[0]) props.onClose(); } },
+      h('div', { className: 'sheet ps-card settle-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Mark unpaid orders as paid' },
+        h('div', { className: 'sheet-head' },
+          h('div', { className: 'ps-col', style: { gap: '2px' } }, h('h2', { className: 'title ps-up', style: { margin: 0 } }, 'Mark unpaid orders as paid'),
+            h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Each ticked order is marked paid on its own order date. Dough stock is not changed.')),
+          h('button', { className: 'close ps-press', onClick: props.onClose, 'aria-label': 'Close' }, h(M.Icon, { name: 'x', large: true }))),
+        done[0] != null ? h('div', { className: 'paid-body' }, h('div', { className: 'title' }, done[0] + ' orders marked paid'),
+            h('div', { className: 'body', style: { color: 'var(--ink-muted)' } }, (rows.length - done[0]) + ' left unpaid.')) :
+        h(React.Fragment, null,
+          h('div', { className: 'sheet-sec' },
+            h('label', { className: 'sticker sec-label', htmlFor: 'settle-keep' }, 'Keep unpaid (customer names, separated by commas)'),
+            h('input', { id: 'settle-keep', className: 'field', value: keep[0], onChange: function (e) { keep[1](e.target.value); skip[1]({}); } }),
+            h('span', { className: 'sticker sec-label' }, 'Record as'),
+            h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Record as' }, [['cash', 'Cash'], ['card', 'Card'], ['instapay', 'InstaPay']].map(function (m) {
+              return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
+            }))),
+          h('div', { className: 'settle-list' }, loaded[0] == null ? h('div', { className: 'empty meta' }, 'Loading unpaid orders…') :
+            !rows.length ? h('div', { className: 'empty meta' }, 'There are no unpaid orders.') :
+            rows.map(function (o) {
+              var on = ticked(o);
+              return h('label', { key: o.id, className: 'settle-row' + (on ? '' : ' settle-keep') },
+                h('input', { type: 'checkbox', checked: on, onChange: function () { var x = Object.assign({}, skip[0]); x[o.id] = on; skip[1](x); } }),
+                h('span', { className: 'order-no', style: { fontSize: '14px' } }, o.id),
+                h('span', { className: 'meta settle-who' }, d8(o.createdAt) + ' · ' + (o.customer || 'no name') + ' · ' + chanLabel(o.channel)),
+                h('span', { className: 'sticker' }, on ? 'MARK PAID' : 'KEEP UNPAID'),
+                h('span', { className: 'price' }, fmt(orderTotal(o))));
+            })),
+          h('div', { className: 'sheet-foot' },
+            h(M.Button, { variant: 'primary', size: 'lg', block: true, disabled: !chosen.length || busy[0], onClick: apply, amount: egp(sum) },
+              busy[0] ? 'Saving…' : 'Mark ' + chosen.length + ' paid · ' + (rows.length - chosen.length) + ' stay unpaid')))));
   }
 
   /* ------------------------------------------------------------------ app shell */

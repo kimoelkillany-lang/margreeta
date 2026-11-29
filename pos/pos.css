@@ -363,3 +363,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .login-body .field { min-height: var(--touch-min); }
 .login-body .sec-label { margin-top: var(--space-2); }
 .login-body .ps-btn { margin-top: var(--space-4); }
+/* mark unpaid orders as paid */
+.settle-sheet { width: min(720px, 100%); }
+.settle-list { max-height: 45vh; overflow-y: auto; border-bottom: 1px dashed var(--ink-muted); }
+.settle-row { display: grid; grid-template-columns: 28px auto minmax(0, 1fr) auto 64px; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--surface-sunken); cursor: pointer; }
+.settle-row input { width: 22px; height: 22px; accent-color: var(--brand-red); }
+.settle-row .price { text-align: right; }
+.settle-who { color: var(--ink-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settle-keep { background: var(--gold); color: var(--on-gold); }
+.settle-keep .settle-who { color: var(--on-gold); }
