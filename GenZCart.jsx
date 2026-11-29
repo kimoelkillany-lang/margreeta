@@ -8,9 +8,8 @@ const PROMO_CODES = [
 const COMPOUNDS = ['Mountain View Chillout Park', 'Grand Heights', 'Nyoum', 'Mountain View iCity', 'Green 5', 'SODIC October Plaza', 'Kayan'];
 const DELIVERY_FEES = {
   'Grand Heights': 20,
-  'Mountain View Chillout Park': 30,
-  'Mountain View iCity': 30,
 };
+const DEFAULT_DELIVERY_FEE = 30; // any compound other than the ones listed above
 // TODO: replace with your Google Apps Script Web App URL (Deploy > New deployment > Web app), see google-apps-script/order-logger.gs
 const ORDER_LOG_ENDPOINT = 'https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec';
 
@@ -103,7 +102,7 @@ function GenZCart(){
   const matchedPromo = PROMO_CODES.find(p => new RegExp('\\b' + p.code + '\\b', 'i').test(form.notes));
   const promoApplied = !!matchedPromo;
   const discount = promoApplied ? Math.round(total * matchedPromo.pct) : 0;
-  const deliveryFee = fulfillment === 'delivery' ? (DELIVERY_FEES[form.compound] || 0) : 0;
+  const deliveryFee = fulfillment === 'delivery' && form.compound ? (DELIVERY_FEES[form.compound] ?? DEFAULT_DELIVERY_FEE) : 0;
   const finalTotal = total - discount + deliveryFee;
   const count = items.reduce((s,i) => s + i.qty, 0);
   const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }));
