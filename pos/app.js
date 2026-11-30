@@ -9,6 +9,13 @@
   PHOTOS['funghi-red'] = 'img/funghi-red.jpg';
   function photoOf(m) { return PHOTOS[m.photo || m.id]; }
 
+  /* ------------------------------------------------------------------ land partner (read-only sales view) */
+  // Logins listed here open the read-only Sales view instead of the POS. Firebase's rules are what actually
+  // stop them changing anything (see firebase/firestore.rules: they may only READ the sales collection).
+  var PARTNER_EMAILS = ['partner@margreeta.com'];
+  var PARTNER_SHARE = 0.10; // 10% of paid sales (after discounts; unpaid, voided and charity orders not included)
+  function isPartnerEmail(e) { return PARTNER_EMAILS.indexOf(String(e || '').toLowerCase()) >= 0; }
+
   /* ------------------------------------------------------------------ firebase (config comes from firebase-config.js) */
   var CFG = window.MARGREETA_FIREBASE || {};
   var NEEDS_SETUP = !CFG.apiKey || /PASTE/i.test(CFG.apiKey);
@@ -144,6 +151,14 @@
       var o = {}; snap.docs.forEach(function (doc) { o[doc.id] = fromDb(doc.data()); });
       Store.live = o; Store.fromCache = snap.metadata.fromCache; mergeOrders(); updateMode(); emit();
     }, storeError));
+    // Make sure this month's and last month's orders have their sales copy (orders saved before the Sales view existed).
+    db.collection('sales').where('createdAt', '>=', Store.since).get().then(function (have) {
+      var got = {}; have.docs.forEach(function (d) { got[d.id] = d.data().updatedAt || 0; });
+      return db.collection('orders').where('createdAt', '>=', Store.since).get().then(function (snap) {
+        var todo = snap.docs.map(function (d) { return fromDb(d.data()); }).filter(function (o) { return got[o.id] == null || (o.updatedAt || 0) > got[o.id]; });
+        for (var i = 0; i < todo.length; i += 400) { var b = db.batch(); todo.slice(i, i + 400).forEach(function (o) { b.set(db.doc('sales/' + o.id), toSale(o)); }); b.commit().catch(function () {}); }
+      });
+    }).catch(function () {});
     Store.unsub.push(db.doc('menu/state').onSnapshot(function (s) { Store.soldOut = (s.exists && s.data().soldOut) || {}; emit(); }, function () {}));
     Store.dough = null;
     Store.unsub.push(db.doc('menu/dough').onSnapshot(function (s) { Store.dough = s.exists ? s.data() : null; emit(); }, function () {}));
@@ -160,11 +175,20 @@
       Store.older = older; mergeOrders(); emit();
     }).catch(function () { Store.loaded[key] = false; toast('Couldn\'t load ' + MONTHS[ym[1]] + '. Check the connection.'); });
   }
+  // Copy of an order for the partner's Sales view: amounts and items only, no customer name, phone, address or notes.
+  function toSale(o) {
+    return { id: o.id, createdAt: o.createdAt, paidAt: o.paidAt || null, paid: !!o.paid, status: o.status, channel: o.channel,
+      method: o.paid && o.payment ? o.payment.method || 'cash' : (o.payLater ? 'later' : ''), charity: !!o.charity,
+      gross: grossTotal(o), discount: Number(o.discount) || 0, total: orderTotal(o), updatedAt: o.updatedAt || Date.now(),
+      items: (o.lines || []).filter(function (l) { return l.state !== 'void'; }).map(function (l) { return { name: l.name, size: l.size || '', qty: l.qty, unit: l.unit }; }) };
+  }
   function saveOrder(o) {
     o = clone(o); o.updatedAt = Date.now();
     if (Store.db) { var bucket = o.createdAt >= Store.since ? 'live' : 'older'; Store[bucket] = Object.assign({}, Store[bucket]); Store[bucket][o.id] = o; }
     var next = Object.assign({}, Store.orders); next[o.id] = o; Store.orders = next; emit();
-    if (Store.db) return Store.db.doc('orders/' + o.id).set(toDb(o)).catch(function (e) { toast(e && e.code === 'resource-exhausted' ? 'Firebase limit reached: ' + o.id + ' was not saved. Check the Firebase plan.' : e && e.code === 'permission-denied' ? 'Not allowed to save ' + o.id + '. Sign in again.' : 'Could not save ' + o.id + '. Check the connection and try again.'); });
+    // The sales copy is written separately, so an order always saves even if the sales copy can't be (it is caught up on the next sign-in).
+    if (Store.db) Store.db.doc('sales/' + o.id).set(toSale(o)).catch(function () {});
+    if (Store.db) { return Store.db.doc('orders/' + o.id).set(toDb(o)).catch(function (e) { toast(e && e.code === 'resource-exhausted' ? 'Firebase limit reached: ' + o.id + ' was not saved. Check the Firebase plan.' : e && e.code === 'permission-denied' ? 'Not allowed to save ' + o.id + '. Sign in again.' : 'Could not save ' + o.id + '. Check the connection and try again.'); }); }
     lsSet('mg-pos-orders', Store.orders); return Promise.resolve();
   }
   function deleteAll() {
@@ -174,7 +198,7 @@
       return db.collection('orders').get().then(function (snap) {
         var all = {}; ids.forEach(function (id) { all[id] = true; }); snap.docs.forEach(function (doc) { all[doc.id] = true; });
         var keys = Object.keys(all), jobs = [];
-        for (var i = 0; i < keys.length; i += 400) { var b = db.batch(); keys.slice(i, i + 400).forEach(function (id) { b.delete(db.doc('orders/' + id)); }); jobs.push(b.commit()); }
+        for (var i = 0; i < keys.length; i += 200) { var b = db.batch(); keys.slice(i, i + 200).forEach(function (id) { b.delete(db.doc('orders/' + id)); }); var bs = db.batch(); keys.slice(i, i + 200).forEach(function (id) { bs.delete(db.doc('sales/' + id)); }); bs.commit().catch(function () {}); jobs.push(b.commit()); }
         return Promise.all(jobs);
       }).catch(function () { toast('Some orders could not be cleared. Try again.'); });
     }
@@ -627,6 +651,7 @@
     var unpaidV = unpaid.reduce(function (a, o) { return a + orderTotal(o); }, 0);
     return h('div', { className: 'month' },
       h(StatTiles, { tiles: [['Orders', ordersCount, unpaid.length ? unpaid.length + ' not paid yet' : 'all paid'], ['Paid revenue', egp(s.revenue)], ['Pizzas sold', s.pizzas, ordersCount ? (s.pizzas / ordersCount).toFixed(1) + ' per order' : ''], ['Average order', s.paid.length ? egp(s.avg) : '—', 'paid orders']] }),
+      h('div', { className: 'meta', style: { color: 'var(--ink-muted)', marginTop: '-12px' } }, 'Land partner share (' + Math.round(PARTNER_SHARE * 100) + '% of paid revenue): ' + egp(Math.round(s.revenue * PARTNER_SHARE))),
       h(DayChart, { ym: ym, paid: s.paid }),
       h('div', { className: 'two-col' },
         h(Breakdown, { title: 'Pizzas', note: 'by size, all non-void orders', cols: ['Pizza', 'Mini', 'Small', 'Reg', 'Total', 'EGP'],
@@ -880,18 +905,84 @@
       h('h1', { className: 'title ps-up', style: { margin: 0 } }, 'Firebase isn’t connected yet'),
       h('p', { className: 'body', style: { margin: 0 } }, 'Paste your Firebase web config into pos/firebase-config.js, then publish the site again.'))));
   }
+  /* ------------------------------------------------------------------ partner Sales view (read only) */
+  function PartnerView(props) {
+    var now = new Date(), ym = useState([now.getFullYear(), now.getMonth()]), rows = useState(null), err = useState(''), open = useState(null);
+    useEffect(function () {
+      rows[1](null); err[1]('');
+      var start = monthStart(ym[0][0], ym[0][1]), end = monthStart(ym[0][0], ym[0][1] + 1);
+      return FB.db.collection('sales').where('createdAt', '>=', start).where('createdAt', '<', end).onSnapshot(function (snap) {
+        rows[1](snap.docs.map(function (d) { return d.data(); }));
+      }, function (e) { err[1](e && e.code === 'permission-denied' ? 'This login can’t see the sales. Ask Margreeta to check the Firebase rules.' : 'Couldn’t load the sales. Check the connection.'); rows[1]([]); });
+    }, [ym[0][0], ym[0][1]]);
+    function shift(n) { var y = ym[0][0], m = ym[0][1] + n; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } ym[1]([y, m]); }
+    var isCurrent = ym[0][0] === now.getFullYear() && ym[0][1] === now.getMonth();
+    var all = (rows[0] || []).filter(function (r) { return r.status !== 'void'; }).sort(function (a, b) { return b.createdAt - a.createdAt; });
+    var paid = all.filter(function (r) { return r.paid && !r.charity; });
+    var sales = paid.reduce(function (a, r) { return a + (Number(r.total) || 0); }, 0), share = Math.round(sales * PARTNER_SHARE);
+    var unpaid = all.filter(function (r) { return !r.paid; }), charity = all.filter(function (r) { return r.charity; });
+    var days = {}; paid.forEach(function (r) { var k = dayKey(r.createdAt); days[k] = days[k] || { n: 0, v: 0 }; days[k].n++; days[k].v += Number(r.total) || 0; });
+    var label = MONTHS[ym[0][1]] + ' ' + ym[0][0], pct = Math.round(PARTNER_SHARE * 100) + '%';
+    function items(r) { return (r.items || []).map(function (l) { return l.qty + '× ' + l.name + (l.size ? ' ' + sizeShort(l.size) : ''); }).join(', '); }
+    function methodText(r) { return r.charity ? 'Charity (free)' : r.paid ? (PAY_LABEL[r.method] || 'Paid') : r.method === 'later' ? 'Pay later (not paid yet)' : 'Not paid yet'; }
+    function exportCsv() {
+      var esc = function (v) { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      var out = [['Date', 'Time', 'Order ID', 'Items', 'Payment', 'Counted in sales', 'Order total (EGP)', 'Share ' + pct + ' (EGP)']];
+      all.slice().reverse().forEach(function (r) { var counted = r.paid && !r.charity; out.push([dayKey(r.createdAt), clock(r.createdAt), r.id, items(r), methodText(r), counted ? 'Yes' : 'No', r.total, counted ? Math.round((Number(r.total) || 0) * PARTNER_SHARE) : 0]); });
+      out.push([], ['Total paid sales', '', '', '', '', '', sales, share]);
+      try {
+        var url = URL.createObjectURL(new Blob(['﻿' + out.map(function (r) { return r.map(esc).join(','); }).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+        var a = document.createElement('a'); a.href = url; a.download = 'margreeta-sales-' + ym[0][0] + '-' + String(ym[0][1] + 1).padStart(2, '0') + '.csv'; a.style.display = 'none';
+        document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1000);
+      } catch (e) {}
+    }
+    return h('div', { className: 'app', 'data-theme': 'light' },
+      h('header', { className: 'bar' }, h('div', { className: 'bar-in' },
+        h('img', { className: 'logo', src: LOGO, alt: 'Margreeta' }),
+        h('span', { className: 'view-btn', 'aria-current': 'page', style: { cursor: 'default' } }, 'Sales'),
+        h('div', { className: 'bar-right' }, h(M.StatusBadge, { status: 'neutral', noIcon: true }, 'Read only')))),
+      h('main', { className: 'main' }, h('div', { className: 'orders' },
+        h('div', { className: 'range-row' },
+          h('div', { className: 'month-nav' },
+            h('button', { className: 'ps-key ps-press mini', onClick: function () { shift(-1); }, 'aria-label': 'Previous month' }, '‹'),
+            h('span', { className: 'title ps-up month-name' }, label),
+            h('button', { className: 'ps-key ps-press mini', onClick: function () { shift(1); }, disabled: isCurrent, 'aria-label': 'Next month' }, '›')),
+          h(M.Button, { icon: 'receipt', onClick: exportCsv, disabled: !all.length }, 'Download ' + MONTHS[ym[0][1]])),
+        err[0] ? h('div', { className: 'meta', role: 'alert', style: { color: 'var(--red-ink)' } }, err[0]) : null,
+        h(StatTiles, { tiles: [['Paid sales', egp(sales), paid.length + ' paid orders'], ['Your share ' + pct, egp(share), 'of paid sales'], ['Not paid yet', unpaid.length, unpaid.length ? egp(unpaid.reduce(function (a, r) { return a + (Number(r.total) || 0); }, 0)) + ' — counted once paid' : 'none'], ['Average order', paid.length ? egp(Math.round(sales / paid.length)) : '—', charity.length ? charity.length + ' charity orders not counted' : '']] }),
+        h(Breakdown, { title: 'By day', note: 'paid sales and your ' + pct, cols: ['Day', 'Orders', 'Sales EGP', pct + ' EGP'],
+          rows: Object.keys(days).sort().map(function (k) { var d = new Date(k + 'T12:00:00'); return { cells: [d.getDate() + ' ' + MONTHS[d.getMonth()].slice(0, 3), days[k].n, fmt(days[k].v), fmt(Math.round(days[k].v * PARTNER_SHARE))] }; })
+            .concat(paid.length ? [{ total: true, cells: ['Total', paid.length, fmt(sales), fmt(share)] }] : []) }),
+        h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, 'All ' + MONTHS[ym[0][1]] + ' orders')),
+        h('div', { className: 'olist ps-card' }, rows[0] == null ? h('div', { className: 'empty meta' }, 'Loading…') : all.length ? all.map(function (r) {
+          var isOpen = open[0] === r.id, counted = r.paid && !r.charity;
+          return h('div', { key: r.id, className: 'orow' + (isOpen ? ' open' : '') },
+            h('button', { className: 'orow-main', onClick: function () { open[1](isOpen ? null : r.id); }, 'aria-expanded': isOpen },
+              h('span', { className: 'order-no' }, r.id),
+              h('span', { className: 'meta o-src' }, new Date(r.createdAt).getDate() + ' ' + MONTHS[new Date(r.createdAt).getMonth()].slice(0, 3) + ' ' + clock(r.createdAt) + ' · ' + chanLabel(r.channel)),
+              h('span', { className: 'o-tags' }, h(M.StatusBadge, { status: counted ? 'paid' : 'held', noIcon: !counted }, methodText(r))),
+              h('span', { className: 'price o-tot' }, fmt(r.total))),
+            isOpen ? h('div', { className: 'orow-detail' }, h('div', { className: 'body' }, items(r)),
+              r.discount ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, (r.charity ? 'Charity, value ' : 'Discount −') + egp(r.charity ? r.gross : r.discount)) : null,
+              counted ? h('div', { className: 'meta' }, 'Your share: ' + egp(Math.round((Number(r.total) || 0) * PARTNER_SHARE))) : null) : null);
+        }) : h('div', { className: 'empty meta' }, 'No orders in ' + label + '.')),
+        h('div', { className: 'danger-zone' }, h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Signed in as ' + props.user + ' · view only, nothing here can be changed'), h('button', { className: 'link', onClick: props.onSignOut }, 'Sign out')))));
+  }
+
   function Root() {
     var st = useState(FB ? 'checking' : 'local'), user = useState(null), msg = useState('');
     useEffect(function () {
       if (!FB) { initStore(); return; }
       onAccessDenied = function () { msg[1]('This account isn’t allowed to use the POS. Use the staff login.'); FB.auth.signOut(); };
       return FB.auth.onAuthStateChanged(function (u) {
-        if (u) { user[1](u.email); initStore(); st[1]('in'); }
+        if (u && isPartnerEmail(u.email)) { user[1](u.email); stopStore(); st[1]('partner'); }
+        else if (u) { user[1](u.email); initStore(); st[1]('in'); }
         else { stopStore(); Store.orders = {}; Store.live = {}; Store.older = {}; Store.soldOut = {}; Store.dough = null; Store.db = null; Store.mode = 'connecting'; st[1]('out'); }
       });
     }, []);
     if (st[0] === 'checking') return h(Shell);
     if (st[0] === 'out') return h(Login, { message: msg[0] });
+    if (st[0] === 'partner') return h(PartnerView, { user: user[0], onSignOut: function () { msg[1](''); FB.auth.signOut(); } });
     return h(App, { user: user[0], onSignOut: function () { msg[1](''); FB.auth.signOut(); } });
   }
 
