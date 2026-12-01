@@ -2,7 +2,3 @@
 # Keep these lines at the top of this file.
 https://pos.margreeta.com/*  /pos/:splat  200!
 http://pos.margreeta.com/*   /pos/:splat  200!
-
-# Public menu: margreeta.com/menu opens the PDF menu.
-/menu   /menu.pdf   302
-/menu/  /menu.pdf   302
