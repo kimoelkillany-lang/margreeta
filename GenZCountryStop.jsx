@@ -8,7 +8,7 @@ const TAGS = {
   basil: TAG('basil', 'Fresh basil', 'ريحان طازج'),
   oliveOilExtra: TAG('olive', 'Extra virgin olive oil', 'زيت زيتون بكر ممتاز'),
   oliveOil: TAG('olive', 'Olive oil', 'زيت زيتون'),
-  spicySalami: TAG('salami', 'Spicy salami', 'سلامي حار'),
+  salami: TAG('salami', 'Salami', 'سلامي'),
   onion: TAG('onion', 'Fresh onion', 'بصل طازج'),
   greenPepper: TAG('pepper', 'Green pepper', 'فلفل أخضر'),
   arugula: TAG('arugula', 'Fresh arugula', 'جرجير طازج'),
@@ -77,7 +77,7 @@ function ExtrasDropdown({ extrasList, selectedExtras, onToggle, lang, t }) {
 const DATA = {
   italy: { number: '01', accent: 'italy', dishes: [
     { slot: 'italy-1', image: 'italy-1.jpg', name: { en: 'Margherita', ar: 'مارجريتا' }, price: 260, tags: [TAGS.tomato, TAGS.parmesan, TAGS.buffaloMozz, TAGS.basil, TAGS.oliveOilExtra], extras: [{ key: 'dishBasil', icon: 'basil', en: 'Extra basil', ar: 'ريحان إضافي', price: 15 }] },
-    { slot: 'italy-2', image: 'italy-2.jpg', name: { en: 'Diavola', ar: 'ديابولا' }, price: 360, tags: [TAGS.tomato, TAGS.parmesan, TAGS.buffaloMozz, TAGS.spicySalami, TAGS.oliveOil], extras: [{ key: 'dishSalami', icon: 'salami', en: 'Extra spicy salami', ar: 'سلامي حار إضافي', price: 35 }] },
+    { slot: 'italy-2', image: 'italy-2.jpg', name: { en: 'Diavola', ar: 'ديابولا' }, price: 360, tags: [TAGS.tomato, TAGS.parmesan, TAGS.buffaloMozz, TAGS.salami, TAGS.oliveOil], extras: [{ key: 'dishSalami', icon: 'salami', en: 'Extra salami', ar: 'سلامي إضافي', price: 35 }] },
     { slot: 'italy-3', image: 'italy-3.jpg', name: { en: 'Veggi', ar: 'فيجي' }, price: 290, tags: [TAGS.tomato, TAGS.parmesan, TAGS.buffaloMozz, TAGS.basil, TAGS.oliveOilExtra, TAGS.onion, TAGS.greenPepper, TAGS.arugula], extras: [{ key: 'dishArugula', icon: 'arugula', en: 'Extra arugula', ar: 'جرجير إضافي', price: 20 }] },
     { slot: 'italy-4', image: 'italy-red-funghi.jpg', name: { en: 'Red Funghi', ar: 'فونجي أحمر' }, price: 340, recommended: true, tags: [TAGS.tomato, TAGS.parmesan, TAGS.buffaloMozz, TAGS.basil, TAGS.oliveOilExtra, TAGS.mushroom] },
     { slot: 'italy-6', image: 'italy-4.jpg', name: { en: 'White Funghi', ar: 'فونجي أبيض' }, price: 355, recommended: true, tags: [TAGS.cream, TAGS.parmesan, TAGS.buffaloMozz, TAGS.basil, TAGS.oliveOilExtra, TAGS.mushroom] },
@@ -114,7 +114,7 @@ function GenZDishCard({ dish, country, isSoloDish }) {
   const extrasTotal = chosenExtras.reduce((s, e) => s + e.price, 0);
   const basePrice = hasSizes ? (selectedSize ? selectedSize.price : null) : dish.price;
   const totalPrice = basePrice == null ? null : basePrice + extrasTotal;
-  const orderingClosed = window.MARGREETA_ORDERING_OPEN === false; // site-status.js
+  const orderingClosed = window.isMargreetaOrderingClosed(); // manually, or outside working hours (site-status.js)
   const canAdd = (!hasSizes || !!selectedSize) && !dish.comingSoon && !dish.outOfStock && !orderingClosed;
   const priceDisplay = totalPrice != null
     ? `${totalPrice} ${t('dish.priceUnit')}`

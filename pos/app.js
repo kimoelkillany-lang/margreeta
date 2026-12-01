@@ -41,7 +41,7 @@
   var NUTELLA_TOPS = [['Nuts', 45], ['Marshmallows', 45], ["M&M's", 45]];
   var MENU = [
     { id: 'margherita', cat: 'italy', name: 'Margherita', ar: 'مارجريتا', prices: [60, 160, 260], extra: ['Extra basil', 15], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil' },
-    { id: 'diavola', cat: 'italy', name: 'Diavola', ar: 'ديابولا', prices: [80, 220, 360], extra: ['Extra spicy salami', 35], tags: ['spicy'], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Spicy salami · Olive oil' },
+    { id: 'diavola', cat: 'italy', name: 'Diavola', ar: 'ديابولا', prices: [80, 220, 360], extra: ['Extra salami', 35], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Salami · Olive oil' },
     { id: 'veggi', cat: 'italy', name: 'Veggi', ar: 'فيجي', prices: [65, 180, 290], extra: ['Extra arugula', 20], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Olive oil · Onion · Green pepper · Arugula' },
     { id: 'funghi-red', cat: 'italy', name: 'Red Funghi', ar: 'فونجي أحمر', photo: 'funghi-red', prices: [75, 210, 340], tags: ['chefs'], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil · Fresh mushroom' },
     { id: 'funghi-white', cat: 'italy', name: 'White Funghi', ar: 'فونجي أبيض', photo: 'funghi', prices: [80, 220, 355], tags: ['chefs'], desc: 'Fresh cream base · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil · Fresh mushroom' },
