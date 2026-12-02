@@ -97,8 +97,9 @@
     var counted = 0, redeemed = 0, name = '', last = 0;
     list.forEach(function (o) {
       if (o.id === excludeId || o.status === 'void') return;
-      if (o.loyaltyFree) redeemed++;
-      if (o.paid && !o.charity) counted += Math.max(0, pizzasIn(o) - (o.loyaltyFree ? 1 : 0));
+      var fc = o.loyaltyFree ? Number(o.loyaltyFree.count) || 1 : 0;
+      redeemed += fc;
+      if (o.paid && !o.charity) counted += Math.max(0, pizzasIn(o) - fc);
       if (o.customer && (o.createdAt || 0) >= last) { name = o.customer; last = o.createdAt || 0; }
     });
     var earned = Math.floor(counted / LOYALTY_EVERY);
@@ -120,10 +121,22 @@
     }, [phone, S.loyaltyVer]);
     return ok && st[0] ? loyaltyFrom(st[0], excludeId) : null;
   }
-  function cheapestPizza(o) {
-    var best = null; (o.lines || []).forEach(function (l) { if (l.state !== 'void' && isPizza(l) && (!best || l.unit < best.unit)) best = l; });
-    return best ? { amount: best.unit, item: best.name, size: best.size || '' } : null;
+  // How many pizzas in this order are free: paid pizzas so far + this order's pizzas, every 8th one free
+  // (also uses up any free pizza still waiting from before).
+  function freeCountFor(loy, n) {
+    if (!loy || !n) return 0;
+    var f = 0; while (f < n && Math.floor((loy.counted + n - (f + 1)) / LOYALTY_EVERY) - loy.redeemed >= f + 1) f++;
+    return f;
   }
+  // The cheapest n pizzas in the order (one pizza each).
+  function cheapestPizzas(o, n) {
+    var units = []; (o.lines || []).forEach(function (l) { if (l.state !== 'void' && isPizza(l)) for (var i = 0; i < l.qty; i++) units.push(l); });
+    units.sort(function (a, b) { return a.unit - b.unit; }); units = units.slice(0, n);
+    if (!units.length) return null;
+    return { amount: units.reduce(function (a, l) { return a + l.unit; }, 0), count: units.length,
+      item: units.length === 1 ? units[0].name : units.map(function (l) { return l.name + ' ' + sizeShort(l.size); }).join(', '), size: units.length === 1 ? units[0].size || '' : '' };
+  }
+  function freeLabel(f) { return (f.count > 1 ? f.count + ' free pizzas' : 'Free pizza') + ': ' + f.item + (f.size ? ' ' + sizeShort(f.size) : ''); }
   function chanLabel(id) { var c = CHANNELS.filter(function (x) { return x[0] === id; })[0]; return c ? c[1] : id; }
   function source(o) {
     if (o.channel === 'website' && o.fulfillment) return 'margreeta.com' + (o.customer ? ' · ' + o.customer : '') + (o.fulfillment === 'delivery' ? ' · Delivery ' + (o.compound ? o.compound.replace('Mountain View ', '') : '') : ' · Pickup' + (o.pickupTime ? ' ' + o.pickupTime : ''));
@@ -347,11 +360,11 @@
     var method = useState('cash'), cash = useState(''), done = useState(null);
     var charity = method[0] === 'charity';
     // Loyalty free pizza: on automatically when this customer has one waiting; an order that already used one keeps it.
-    var loy = useLoyalty(props.order.phone, props.order.id), pre = props.order.loyaltyFree, cheap = cheapestPizza(props.order);
-    var canFree = !!(cheap && loy && loy.available > 0), useFree = useState(null);
+    var loy = useLoyalty(props.order.phone, props.order.id), pre = props.order.loyaltyFree, nFree = freeCountFor(loy, pizzasIn(props.order)), cheap = nFree ? cheapestPizzas(props.order, nFree) : null;
+    var canFree = !!cheap, useFree = useState(null);
     var freeObj = charity ? null : pre ? pre : (canFree && useFree[0] !== false ? cheap : null), free = freeObj ? Number(freeObj.amount) || 0 : 0;
     var discount = charity ? gross : discountFor(gross - free, pct[0]), total = gross - free - discount;
-    var counts = !charity && loy, earnedNow = counts ? Math.floor((loy.counted + Math.max(0, pizzasIn(props.order) - (freeObj ? 1 : 0))) / LOYALTY_EVERY) > loy.earned : false;
+    var counts = !charity && loy, earnedNow = counts ? Math.floor((loy.counted + Math.max(0, pizzasIn(props.order) - (freeObj ? freeObj.count || 1 : 0))) / LOYALTY_EVERY) - loy.redeemed - (freeObj ? freeObj.count || 1 : 0) > 0 : false;
     // While this payment screen is open, the out-of-dough alarm waits so it doesn't cover the change due.
     useEffect(function () { Store.payOpen++; emit(); return function () { Store.payOpen--; emit(); }; }, []);
     var r50 = Math.ceil(total / 50) * 50, r100 = Math.ceil(total / 100) * 100, r200 = Math.ceil((total + 1) / 200) * 200;
@@ -382,7 +395,7 @@
             h('div', { className: 'amount big-change' }, egp(done[0].change)),
             h('div', { className: 'body', style: { color: 'var(--ink-muted)' } }, 'Received ' + egp(done[0].tendered) + ' for ' + egp(done[0].total))) :
             h('div', { className: 'title' }, egp(done[0].total) + ' by ' + (done[0].method === 'card' ? 'card' : 'InstaPay')),
-          done[0].earned ? h('div', { className: 'loyal-note' }, '🎉 ' + orderName(props.order) + ' just earned a FREE PIZZA for their next order') : null,
+          done[0].earned ? h('div', { className: 'loyal-note' }, '🎉 ' + orderName(props.order) + ' has bought ' + LOYALTY_EVERY + ' — their NEXT pizza is FREE') : null,
           h('div', { className: 'body' }, props.sentNote)),
         h('div', { className: 'sheet-foot' }, h(M.Button, { variant: 'send', size: 'lg', block: true, onClick: props.onClose, icon: 'send' }, 'New order'))));
     }
@@ -400,9 +413,9 @@
               }))),
             !charity && (pre || canFree) ? h('button', { type: 'button', className: 'loyal-chip ps-press' + (freeObj ? ' on' : ''), 'aria-pressed': freeObj ? 'true' : 'false', disabled: !!pre,
                 onClick: function () { useFree[1](freeObj ? false : true); } },
-              h('span', null, (freeObj ? '✔ ' : '') + '🎁 Free pizza (loyalty)'),
-              h('span', { className: 'meta' }, (freeObj || cheap).item + ' ' + sizeShort((freeObj || cheap).size) + ' −' + fmt((freeObj || cheap).amount) + (pre ? ' · already applied' : loy ? ' · ' + loy.available + ' waiting' : ''))) : null,
-            h(M.OrderTotals, { subtotal: gross, discount: discount + free, discountLabel: charity ? 'Charity (free)' : free && discount ? 'Free pizza + ' + discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }) : free ? 'Free pizza (loyalty)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), total: total }),
+              h('span', null, (freeObj ? '✔ ' : '') + '🎁 ' + ((freeObj || cheap).count > 1 ? (freeObj || cheap).count + ' free pizzas' : 'Free pizza') + ' (8th pizza)'),
+              h('span', { className: 'meta' }, (freeObj || cheap).item + ((freeObj || cheap).size ? ' ' + sizeShort((freeObj || cheap).size) : '') + ' −' + fmt((freeObj || cheap).amount) + (pre ? ' · already applied' : ''))) : null,
+            h(M.OrderTotals, { subtotal: gross, discount: discount + free, discountLabel: charity ? 'Charity (free)' : free && discount ? 'Free pizza (8th) + ' + discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }) : free ? 'Free pizza (8th pizza)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), total: total }),
             h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Payment method' }, [['cash', 'Cash'], ['card', 'Card'], ['instapay', 'InstaPay']].concat(props.onPayLater ? [['later', 'Pay later']] : []).concat([['charity', 'Charity']]).map(function (m) {
               return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
             })),
@@ -583,8 +596,12 @@
             draft.channel === 'delivery' ? h('select', { id: 'compound', className: 'field', value: draft.compound, onChange: function (e) { set({ compound: e.target.value }); }, 'aria-label': 'Compound' },
               h('option', { value: '' }, 'Compound…'), COMPOUNDS.map(function (c) { return h('option', { key: c, value: c }, c); })) : null,
             draft.channel === 'delivery' ? h('input', { id: 'unit', className: 'field', placeholder: 'Unit / building', value: draft.unit, onChange: function (e) { set({ unit: e.target.value }); }, 'aria-label': 'Unit' }) : null)),
-        loy ? (loy.available > 0 ? h('div', { className: 'loyal-banner', role: 'status' }, h('strong', null, '🎁 FREE PIZZA'), h('span', null, (draft.customer || loy.name || 'This customer') + ' has ' + loy.available + ' free pizza' + (loy.available > 1 ? 's' : '') + ' waiting. It comes off automatically at Charge.'))
-          : h('div', { className: 'loyal-progress meta' }, 'Loyalty: ' + loy.progress + ' of ' + LOYALTY_EVERY + ' pizzas toward a free one')) : null,
+        loy ? (function () {
+          var n = pizzasIn(draft), f = freeCountFor(loy, n), who = draft.customer || loy.name || 'This customer';
+          if (f > 0) return h('div', { className: 'loyal-banner', role: 'status' }, h('strong', null, '🎁 FREE PIZZA'), h('span', null, who + (f > 1 ? ' gets ' + f + ' free pizzas' : ' gets 1 free pizza') + ' in this order. It comes off automatically at Charge.'));
+          if (loy.available > 0) return h('div', { className: 'loyal-banner', role: 'status' }, h('strong', null, '🎁 FREE PIZZA'), h('span', null, who + ' has bought ' + LOYALTY_EVERY + ': their next pizza is free. Add a pizza and it comes off at Charge.'));
+          return h('div', { className: 'loyal-progress meta' }, 'Loyalty: ' + loy.progress + ' of ' + LOYALTY_EVERY + ' bought' + (n ? ' (+' + n + ' in this order)' : '') + ' — the 8th pizza is free');
+        })() : null,
         h('div', { className: 'lines' }, draft.lines.length ? draft.lines.map(function (l) {
           var mods = [sizeName(l.size)].concat(l.extras.map(function (e) { return e[0]; }));
           return h(M.OrderLine, { key: l.key, qty: l.qty, name: l.name, modifiers: mods, note: l.note, price: lineTotal(l) || l.unit * l.qty, state: l.state, selected: sel[0] === l.key, onClick: function () { sel[1](sel[0] === l.key ? null : l.key); } });
@@ -715,7 +732,7 @@
             rows: DOUGH_SIZES.filter(function (k) { return wastedInMonth(ym, k); }).map(function (k) { return { cells: [sizeName(k), wastedInMonth(ym, k)] }; }).concat([{ total: true, cells: ['Total', DOUGH_SIZES.reduce(function (a, k) { return a + wastedInMonth(ym, k); }, 0)] }]) }) : null,
           s.orders.some(function (o) { return o.loyaltyFree; }) ? (function () {
             var lf = s.orders.filter(function (o) { return o.loyaltyFree; });
-            return h(Breakdown, { title: 'Free pizzas', note: 'loyalty, every 8th pizza', cols: ['', 'Pizzas', 'Value EGP'], rows: [{ cells: ['Given free', lf.length, fmt(lf.reduce(function (a, o) { return a + loyaltyAmt(o); }, 0))] }] });
+            return h(Breakdown, { title: 'Free pizzas', note: 'loyalty, every 8th pizza', cols: ['', 'Pizzas', 'Value EGP'], rows: [{ cells: ['Given free', lf.reduce(function (a, o) { return a + (Number(o.loyaltyFree.count) || 1); }, 0), fmt(lf.reduce(function (a, o) { return a + loyaltyAmt(o); }, 0))] }] });
           })() : null,
           s.orders.some(function (o) { return o.charity; }) ? (function () {
             var ch = s.orders.filter(function (o) { return o.charity; }), pz = 0;
@@ -795,7 +812,7 @@
           isOpen ? h('div', { className: 'orow-detail' },
             h('ul', { className: 'body o-lines' }, (o.lines || []).map(function (l) { return h('li', { key: l.key, style: l.state === 'void' ? { textDecoration: 'line-through', color: 'var(--ink-muted)' } : null }, l.qty + '× ' + l.name + ' · ' + sizeName(l.size) + (l.extras.length ? ' · ' + l.extras.map(function (e) { return e[0]; }).join(', ') : '') + (l.note ? ' — “' + l.note + '”' : '') + '  ' + fmt(l.unit * l.qty)); })),
             o.phone ? h('div', { className: 'meta' }, 'Phone: ' + o.phone) : null,
-            o.loyaltyFree ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, '🎁 Free pizza (loyalty): ' + o.loyaltyFree.item + ' ' + sizeShort(o.loyaltyFree.size) + ' −' + egp(o.loyaltyFree.amount)) : null,
+            o.loyaltyFree ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, '🎁 ' + freeLabel(o.loyaltyFree) + ' −' + egp(o.loyaltyFree.amount)) : null,
             o.charity ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, 'Charity pizza · free · value ' + egp(grossTotal(o))) :
             o.discount ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, discountLabel(o) + ' · −' + egp(o.discount) + ' (items ' + egp(grossTotal(o)) + ')') : null,
             o.channel === 'website' && o.fulfillment ? h('div', { className: 'meta' }, 'Website order · ' + (o.fulfillment === 'delivery' ? 'Delivery to ' + [o.unit, o.compound].filter(Boolean).join(', ') : 'Pickup' + (o.pickupTime ? ' at ' + o.pickupTime : '')) + ' · Customer pays ' + (o.websitePayment === 'instapay' ? 'by InstaPay' : 'cash') + (o.notes ? ' · Note: ' + o.notes : '')) : null,
@@ -835,19 +852,19 @@
         h('span', null, l.available ? '🎁' : ''),
         h('span', { className: 'o-name' }, h('span', { className: 'item o-who' }, l.name || 'No name'), h('span', { className: 'order-no o-code' }, l.phone)),
         h('span', { className: 'meta settle-who' }, l.counted + ' pizzas bought · ' + l.redeemed + ' free used'),
-        h('span', { className: 'sticker' }, l.available ? l.available + ' FREE WAITING' : l.progress + ' / ' + LOYALTY_EVERY),
+        h('span', { className: 'sticker' }, l.available ? 'NEXT PIZZA FREE' + (l.available > 1 ? ' ×' + l.available : '') : l.progress + ' / ' + LOYALTY_EVERY),
         h('span'));
     }
     return h('div', { className: 'scrim', onClick: function (e) { if (e.target === e.currentTarget) props.onClose(); } },
       h('div', { className: 'sheet ps-card settle-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Free pizzas' },
         h('div', { className: 'sheet-head' },
           h('div', { className: 'ps-col', style: { gap: '2px' } }, h('h2', { className: 'title ps-up', style: { margin: 0 } }, 'Free pizzas (loyalty)'),
-            h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Every ' + LOYALTY_EVERY + ' paid pizzas earn 1 free pizza. Customers are matched by phone number.')),
+            h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Every 8th pizza is free, also inside the same order. Customers are matched by phone number.')),
           h('button', { className: 'close ps-press', onClick: props.onClose, 'aria-label': 'Close' }, h(M.Icon, { name: 'x', large: true }))),
         h('div', { className: 'settle-list', style: { maxHeight: '60vh' } }, all[0] == null ? h('div', { className: 'empty meta' }, 'Loading customers…') :
           !people.length ? h('div', { className: 'empty meta' }, 'No customers with a phone number yet.') :
           h(React.Fragment, null,
-            h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, due.length ? due.length + ' customer' + (due.length > 1 ? 's have' : ' has') + ' a free pizza waiting' : 'Nobody has a free pizza waiting right now')),
+            h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, due.length ? due.length + ' customer' + (due.length > 1 ? 's have' : ' has') + ' their next pizza free' : 'Nobody is due a free pizza right now')),
             due.map(row),
             rest.length ? h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'On the way')) : null,
             rest.map(row)))));
