@@ -70,7 +70,8 @@
   function lineTotal(l) { return l.state === 'void' ? 0 : l.unit * l.qty; }
   function grossTotal(o) { return (o.lines || []).reduce(function (a, l) { return a + lineTotal(l); }, 0); }
   // Website promo codes (LOYAL10/LOYAL20) arrive as an order-level discount.
-  function orderTotal(o) { return Math.max(0, grossTotal(o) - (Number(o.discount) || 0)); }
+  function loyaltyAmt(o) { return o.loyaltyFree ? Number(o.loyaltyFree.amount) || 0 : 0; }
+  function orderTotal(o) { return Math.max(0, grossTotal(o) - (Number(o.discount) || 0) - loyaltyAmt(o)); }
   // Checkout discounts (Take payment): none, 10%, 15% or 20% of the items. Website promo codes (LOYAL10/LOYAL20) map onto the same choices.
   var DISCOUNTS = [0, 10, 15, 20];
   function promoPct(code) { var m = /(\d+)$/.exec(code || ''); return m ? Number(m[1]) : 0; }
@@ -80,6 +81,7 @@
   // Record the discount chosen at payment on the order.
   function applyDiscount(o, d) {
     o.discountPct = d.pct; o.discount = d.amount;
+    if ('free' in d) { if (d.free) o.loyaltyFree = d.free; else delete o.loyaltyFree; }
     if (o.promoCode && promoPct(o.promoCode) !== d.pct) o.promoCode = '';
     o.total = orderTotal(o); return o;
   }
@@ -87,6 +89,41 @@
   function nameOk(n) { return String(n || '').trim().split(/\s+/).filter(function (w) { return w.length >= 2; }).length >= 2; }
   function cleanPhone(v) { return String(v || '').replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); }).replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); }).replace(/\D/g, '').slice(0, 11); }
   function phoneOk(p) { return /^[0-9]{11}$/.test(String(p || '')); }
+  /* ---- Loyalty: every 7 paid pizzas (any size) earn 1 free pizza on a later order. Customers are matched by phone.
+     Counted: pizzas in paid orders (not void, not charity, not the free pizza itself). Drinks don't count. */
+  var LOYALTY_EVERY = 7;
+  function pizzasIn(o) { var n = 0; (o.lines || []).forEach(function (l) { if (l.state !== 'void' && isPizza(l)) n += l.qty; }); return n; }
+  function loyaltyFrom(list, excludeId) {
+    var counted = 0, redeemed = 0, name = '', last = 0;
+    list.forEach(function (o) {
+      if (o.id === excludeId || o.status === 'void') return;
+      if (o.loyaltyFree) redeemed++;
+      if (o.paid && !o.charity) counted += Math.max(0, pizzasIn(o) - (o.loyaltyFree ? 1 : 0));
+      if (o.customer && (o.createdAt || 0) >= last) { name = o.customer; last = o.createdAt || 0; }
+    });
+    var earned = Math.floor(counted / LOYALTY_EVERY);
+    return { counted: counted, redeemed: redeemed, earned: earned, available: Math.max(0, earned - redeemed), progress: counted - earned * LOYALTY_EVERY, name: name };
+  }
+  // All orders for one phone number (all months), merged with this device's latest copies.
+  function fetchByPhone(phone) {
+    var local = Object.keys(Store.orders).map(function (k) { return Store.orders[k]; }).filter(function (o) { return o.phone === phone; });
+    var merge = function (remote) { var m = {}; remote.forEach(function (o) { m[o.id] = o; }); local.forEach(function (o) { m[o.id] = o; }); return Object.keys(m).map(function (k) { return m[k]; }); };
+    if (!Store.db) return Promise.resolve(local);
+    return Store.db.collection('orders').where('phone', '==', phone).get().then(function (snap) { return merge(snap.docs.map(function (d) { return fromDb(d.data()); })); }).catch(function () { return local; });
+  }
+  function useLoyalty(phone, excludeId) {
+    var S = useStore(), st = useState(null), ok = phoneOk(phone);
+    useEffect(function () {
+      if (!ok) { st[1](null); return; }
+      var alive = true; fetchByPhone(phone).then(function (list) { if (alive) st[1](list); });
+      return function () { alive = false; };
+    }, [phone, S.loyaltyVer]);
+    return ok && st[0] ? loyaltyFrom(st[0], excludeId) : null;
+  }
+  function cheapestPizza(o) {
+    var best = null; (o.lines || []).forEach(function (l) { if (l.state !== 'void' && isPizza(l) && (!best || l.unit < best.unit)) best = l; });
+    return best ? { amount: best.unit, item: best.name, size: best.size || '' } : null;
+  }
   function chanLabel(id) { var c = CHANNELS.filter(function (x) { return x[0] === id; })[0]; return c ? c[1] : id; }
   function source(o) {
     if (o.channel === 'website' && o.fulfillment) return 'margreeta.com' + (o.customer ? ' · ' + o.customer : '') + (o.fulfillment === 'delivery' ? ' · Delivery ' + (o.compound ? o.compound.replace('Mountain View ', '') : '') : ' · Pickup' + (o.pickupTime ? ' ' + o.pickupTime : ''));
@@ -126,7 +163,7 @@
 
   /* Live listener covers this month and last month (Today, Kitchen and the recent Month reports).
      Older months are fetched once when you open them in the Month report, so the app stays fast as orders pile up. */
-  var Store = { mode: 'connecting', orders: {}, soldOut: {}, dough: null, payOpen: 0, db: null, subs: [], live: {}, older: {}, loaded: {}, since: 0, fromCache: true, unsub: [] };
+  var Store = { mode: 'connecting', orders: {}, soldOut: {}, dough: null, payOpen: 0, loyaltyVer: 0, db: null, subs: [], live: {}, older: {}, loaded: {}, since: 0, fromCache: true, unsub: [] };
   function emit() { Store.subs.forEach(function (f) { f(); }); }
   function useStore() { var s = useState(0); useEffect(function () { var f = function () { s[1](function (x) { return x + 1; }); }; Store.subs.push(f); return function () { Store.subs = Store.subs.filter(function (g) { return g !== f; }); }; }, []); return Store; }
   function loadLocal() { Store.orders = lsGet('mg-pos-orders', {}); Store.soldOut = lsGet('mg-pos-soldout', {}); Store.dough = lsGet('mg-pos-dough', null); Store.doughWaste = lsGet('mg-pos-dough-waste', {}); }
@@ -179,11 +216,11 @@
   function toSale(o) {
     return { id: o.id, createdAt: o.createdAt, paidAt: o.paidAt || null, paid: !!o.paid, status: o.status, channel: o.channel,
       method: o.paid && o.payment ? o.payment.method || 'cash' : (o.payLater ? 'later' : ''), charity: !!o.charity,
-      gross: grossTotal(o), discount: Number(o.discount) || 0, total: orderTotal(o), updatedAt: o.updatedAt || Date.now(),
+      gross: grossTotal(o), discount: (Number(o.discount) || 0) + loyaltyAmt(o), total: orderTotal(o), updatedAt: o.updatedAt || Date.now(),
       items: (o.lines || []).filter(function (l) { return l.state !== 'void'; }).map(function (l) { return { name: l.name, size: l.size || '', qty: l.qty, unit: l.unit }; }) };
   }
   function saveOrder(o) {
-    o = clone(o); o.updatedAt = Date.now();
+    o = clone(o); o.updatedAt = Date.now(); Store.loyaltyVer++;
     if (Store.db) { var bucket = o.createdAt >= Store.since ? 'live' : 'older'; Store[bucket] = Object.assign({}, Store[bucket]); Store[bucket][o.id] = o; }
     var next = Object.assign({}, Store.orders); next[o.id] = o; Store.orders = next; emit();
     // The sales copy is written separately, so an order always saves even if the sales copy can't be (it is caught up on the next sign-in).
@@ -309,17 +346,22 @@
     var pct = useState(startPct(props.order));
     var method = useState('cash'), cash = useState(''), done = useState(null);
     var charity = method[0] === 'charity';
-    var discount = charity ? gross : discountFor(gross, pct[0]), total = gross - discount;
+    // Loyalty free pizza: on automatically when this customer has one waiting; an order that already used one keeps it.
+    var loy = useLoyalty(props.order.phone, props.order.id), pre = props.order.loyaltyFree, cheap = cheapestPizza(props.order);
+    var canFree = !!(cheap && loy && loy.available > 0), useFree = useState(null);
+    var freeObj = charity ? null : pre ? pre : (canFree && useFree[0] !== false ? cheap : null), free = freeObj ? Number(freeObj.amount) || 0 : 0;
+    var discount = charity ? gross : discountFor(gross - free, pct[0]), total = gross - free - discount;
+    var counts = !charity && loy, earnedNow = counts ? Math.floor((loy.counted + Math.max(0, pizzasIn(props.order) - (freeObj ? 1 : 0))) / LOYALTY_EVERY) > loy.earned : false;
     // While this payment screen is open, the out-of-dough alarm waits so it doesn't cover the change due.
     useEffect(function () { Store.payOpen++; emit(); return function () { Store.payOpen--; emit(); }; }, []);
     var r50 = Math.ceil(total / 50) * 50, r100 = Math.ceil(total / 100) * 100, r200 = Math.ceil((total + 1) / 200) * 200;
     var quick = [total, r50 === total ? r50 + 50 : r50, r100 > r50 ? r100 : r100 + 100, r200].filter(function (v, i, a) { return a.indexOf(v) === i; }).slice(0, 3);
     var tendered = Number(cash[0] || 0);
-    function finish(m, t) { var res = { method: m, tendered: t, change: Math.max(0, t - total) }; done[1](Object.assign({ total: total }, res)); props.onPaid(res, { pct: pct[0], amount: discount }); }
+    function finish(m, t) { var res = { method: m, tendered: t, change: Math.max(0, t - total) }; done[1](Object.assign({ total: total, earned: earnedNow }, res)); props.onPaid(res, { pct: pct[0], amount: discount, free: freeObj }); }
     // Pay later: the order goes to the kitchen and is saved as owed; payment is taken later from Orders.
     // Charity: free order (EGP 0); the pizzas' value is kept as a 100% discount so reports can show what was given.
-    function giveCharity() { var res = { method: 'charity', tendered: 0, change: 0 }; done[1]({ method: 'charity', total: 0, value: gross }); props.onPaid(res, { pct: 100, amount: gross }); }
-    function later() { done[1]({ method: 'later', total: total }); props.onPayLater({ pct: pct[0], amount: discount }); }
+    function giveCharity() { var res = { method: 'charity', tendered: 0, change: 0 }; done[1]({ method: 'charity', total: 0, value: gross }); props.onPaid(res, { pct: 100, amount: gross, free: null }); }
+    function later() { done[1]({ method: 'later', total: total }); props.onPayLater({ pct: pct[0], amount: discount, free: freeObj }); }
     useEffect(function () { var f = function (e) { if (e.key === 'Escape' && !done[0]) props.onClose(); }; window.addEventListener('keydown', f); return function () { window.removeEventListener('keydown', f); }; }, [done[0]]);
     if (done[0]) {
       return h('div', { className: 'scrim' }, h('div', { className: 'sheet ps-card paid', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Paid' },
@@ -340,6 +382,7 @@
             h('div', { className: 'amount big-change' }, egp(done[0].change)),
             h('div', { className: 'body', style: { color: 'var(--ink-muted)' } }, 'Received ' + egp(done[0].tendered) + ' for ' + egp(done[0].total))) :
             h('div', { className: 'title' }, egp(done[0].total) + ' by ' + (done[0].method === 'card' ? 'card' : 'InstaPay')),
+          done[0].earned ? h('div', { className: 'loyal-note' }, '🎉 ' + orderName(props.order) + ' just earned a FREE PIZZA for their next order') : null,
           h('div', { className: 'body' }, props.sentNote)),
         h('div', { className: 'sheet-foot' }, h(M.Button, { variant: 'send', size: 'lg', block: true, onClick: props.onClose, icon: 'send' }, 'New order'))));
     }
@@ -355,7 +398,11 @@
               h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Discount' }, DISCOUNTS.map(function (p) {
                 return h('button', { key: p, role: 'radio', 'aria-checked': pct[0] === p ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { pct[1](p); } }, h('span', { className: 'price' }, p ? p + '%' : 'None'));
               }))),
-            h(M.OrderTotals, { subtotal: gross, discount: discount, discountLabel: charity ? 'Charity (free)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), total: total }),
+            !charity && (pre || canFree) ? h('button', { type: 'button', className: 'loyal-chip ps-press' + (freeObj ? ' on' : ''), 'aria-pressed': freeObj ? 'true' : 'false', disabled: !!pre,
+                onClick: function () { useFree[1](freeObj ? false : true); } },
+              h('span', null, (freeObj ? '✔ ' : '') + '🎁 Free pizza (loyalty)'),
+              h('span', { className: 'meta' }, (freeObj || cheap).item + ' ' + sizeShort((freeObj || cheap).size) + ' −' + fmt((freeObj || cheap).amount) + (pre ? ' · already applied' : loy ? ' · ' + loy.available + ' waiting' : ''))) : null,
+            h(M.OrderTotals, { subtotal: gross, discount: discount + free, discountLabel: charity ? 'Charity (free)' : free && discount ? 'Free pizza + ' + discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }) : free ? 'Free pizza (loyalty)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), total: total }),
             h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Payment method' }, [['cash', 'Cash'], ['card', 'Card'], ['instapay', 'InstaPay']].concat(props.onPayLater ? [['later', 'Pay later']] : []).concat([['charity', 'Charity']]).map(function (m) {
               return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
             })),
@@ -467,6 +514,7 @@
     var total = orderTotal(draft);
     var unsent = draft.lines.filter(function (l) { return l.state === 'new'; }).length;
     var existing = draft.id ? S.orders[draft.id] : null;
+    var loy = useLoyalty(draft.phone, draft.id);
     var soldIds = Object.keys(S.soldOut || {}).filter(function (k) { return BY_ID[k]; });
     function set(p) { setDraft(Object.assign({}, draft, p)); }
     function addLine(l) {
@@ -535,6 +583,8 @@
             draft.channel === 'delivery' ? h('select', { id: 'compound', className: 'field', value: draft.compound, onChange: function (e) { set({ compound: e.target.value }); }, 'aria-label': 'Compound' },
               h('option', { value: '' }, 'Compound…'), COMPOUNDS.map(function (c) { return h('option', { key: c, value: c }, c); })) : null,
             draft.channel === 'delivery' ? h('input', { id: 'unit', className: 'field', placeholder: 'Unit / building', value: draft.unit, onChange: function (e) { set({ unit: e.target.value }); }, 'aria-label': 'Unit' }) : null)),
+        loy ? (loy.available > 0 ? h('div', { className: 'loyal-banner', role: 'status' }, h('strong', null, '🎁 FREE PIZZA'), h('span', null, (draft.customer || loy.name || 'This customer') + ' has ' + loy.available + ' free pizza' + (loy.available > 1 ? 's' : '') + ' waiting. It comes off automatically at Charge.'))
+          : h('div', { className: 'loyal-progress meta' }, 'Loyalty: ' + loy.progress + ' of ' + LOYALTY_EVERY + ' pizzas toward a free one')) : null,
         h('div', { className: 'lines' }, draft.lines.length ? draft.lines.map(function (l) {
           var mods = [sizeName(l.size)].concat(l.extras.map(function (e) { return e[0]; }));
           return h(M.OrderLine, { key: l.key, qty: l.qty, name: l.name, modifiers: mods, note: l.note, price: lineTotal(l) || l.unit * l.qty, state: l.state, selected: sel[0] === l.key, onClick: function () { sel[1](sel[0] === l.key ? null : l.key); } });
@@ -663,6 +713,10 @@
             rows: CHANNELS.filter(function (c) { return chan[c[0]]; }).map(function (c) { return { cells: [c[1], chan[c[0]].n, fmt(chan[c[0]].v)] }; }) }),
           DOUGH_SIZES.some(function (k) { return wastedInMonth(ym, k); }) ? h(Breakdown, { title: 'Dough wasted', note: 'balls thrown away', cols: ['Size', 'Balls'],
             rows: DOUGH_SIZES.filter(function (k) { return wastedInMonth(ym, k); }).map(function (k) { return { cells: [sizeName(k), wastedInMonth(ym, k)] }; }).concat([{ total: true, cells: ['Total', DOUGH_SIZES.reduce(function (a, k) { return a + wastedInMonth(ym, k); }, 0)] }]) }) : null,
+          s.orders.some(function (o) { return o.loyaltyFree; }) ? (function () {
+            var lf = s.orders.filter(function (o) { return o.loyaltyFree; });
+            return h(Breakdown, { title: 'Free pizzas', note: 'loyalty, every 8th pizza', cols: ['', 'Pizzas', 'Value EGP'], rows: [{ cells: ['Given free', lf.length, fmt(lf.reduce(function (a, o) { return a + loyaltyAmt(o); }, 0))] }] });
+          })() : null,
           s.orders.some(function (o) { return o.charity; }) ? (function () {
             var ch = s.orders.filter(function (o) { return o.charity; }), pz = 0;
             ch.forEach(function (o) { (o.lines || []).forEach(function (l) { if (l.state !== 'void' && isPizza(l)) pz += l.qty; }); });
@@ -684,13 +738,13 @@
       var d = new Date(o.createdAt), date = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
       (o.lines || []).forEach(function (l) {
         rows.push([date, clock(o.createdAt), o.id, chanLabel(o.channel), o.customer, o.phone, o.compound, o.unit, o.status === 'void' ? 'Void' : o.status === 'done' ? 'Done' : o.status === 'ready' ? 'Ready' : o.status === 'kitchen' ? 'In kitchen' : 'Open',
-          o.paid ? 'Yes' : 'No', o.paid ? PAY_LABEL[(o.payment && o.payment.method) || 'cash'] : o.payLater ? 'Pay later' : '', l.name, sizeName(l.size), l.extras.map(function (e) { return e[0] + ' +' + e[1]; }).join('; '), l.note, l.qty, l.unit, l.state === 'void' ? 0 : l.unit * l.qty, l.state === 'void' ? 'Yes' : 'No', orderTotal(o), Number(o.discount) || 0]);
+          o.paid ? 'Yes' : 'No', o.paid ? PAY_LABEL[(o.payment && o.payment.method) || 'cash'] : o.payLater ? 'Pay later' : '', l.name, sizeName(l.size), l.extras.map(function (e) { return e[0] + ' +' + e[1]; }).join('; '), l.note, l.qty, l.unit, l.state === 'void' ? 0 : l.unit * l.qty, l.state === 'void' ? 'Yes' : 'No', orderTotal(o), (Number(o.discount) || 0) + loyaltyAmt(o)]);
       });
     });
     return '﻿' + rows.map(function (r) { return r.map(esc).join(','); }).join('\r\n');
   }
   function Orders(props) {
-    var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null), settle = useState(false);
+    var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null), settle = useState(false), loyal = useState(false);
     var range = useState(lsGet('mg-pos-range', 'today'));
     var now = new Date(), ym = useState([now.getFullYear(), now.getMonth()]);
     useEffect(function () { if (range[0] === 'month') ensureMonth(ym[0]); }, [range[0], ym[0][0], ym[0][1]]);
@@ -741,6 +795,7 @@
           isOpen ? h('div', { className: 'orow-detail' },
             h('ul', { className: 'body o-lines' }, (o.lines || []).map(function (l) { return h('li', { key: l.key, style: l.state === 'void' ? { textDecoration: 'line-through', color: 'var(--ink-muted)' } : null }, l.qty + '× ' + l.name + ' · ' + sizeName(l.size) + (l.extras.length ? ' · ' + l.extras.map(function (e) { return e[0]; }).join(', ') : '') + (l.note ? ' — “' + l.note + '”' : '') + '  ' + fmt(l.unit * l.qty)); })),
             o.phone ? h('div', { className: 'meta' }, 'Phone: ' + o.phone) : null,
+            o.loyaltyFree ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, '🎁 Free pizza (loyalty): ' + o.loyaltyFree.item + ' ' + sizeShort(o.loyaltyFree.size) + ' −' + egp(o.loyaltyFree.amount)) : null,
             o.charity ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, 'Charity pizza · free · value ' + egp(grossTotal(o))) :
             o.discount ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, discountLabel(o) + ' · −' + egp(o.discount) + ' (items ' + egp(grossTotal(o)) + ')') : null,
             o.channel === 'website' && o.fulfillment ? h('div', { className: 'meta' }, 'Website order · ' + (o.fulfillment === 'delivery' ? 'Delivery to ' + [o.unit, o.compound].filter(Boolean).join(', ') : 'Pickup' + (o.pickupTime ? ' at ' + o.pickupTime : '')) + ' · Customer pays ' + (o.websitePayment === 'instapay' ? 'by InstaPay' : 'cash') + (o.notes ? ' · Note: ' + o.notes : '')) : null,
@@ -751,11 +806,51 @@
       }) : h('div', { className: 'empty' }, h('div', { className: 'note', style: { color: 'var(--brand-red)' } }, 'no orders here yet'), h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, range[0] === 'today' ? 'Ring one up on the Counter and send it to the kitchen.' : 'Nothing was rung up in ' + MONTHS[ym[0][1]] + '.'))),
       h('div', { className: 'danger-zone' }, confirm[0] ?
         h(React.Fragment, null, h('span', { className: 'body' }, 'Delete all ' + list.length + ' orders, from every month and every screen? This can\'t be undone.'), h(M.Button, { variant: 'danger', onClick: function () { deleteAll(); confirm[1](false); toast('All test orders cleared'); } }, 'Delete all'), h(M.Button, { variant: 'quiet', onClick: function () { confirm[1](false); } }, 'Keep them')) :
+        h('button', { className: 'link', onClick: function () { loyal[1](true); } }, '🎁 Free pizzas (loyalty)'),
         h('button', { className: 'link', onClick: function () { settle[1](true); } }, 'Mark unpaid orders as paid…'),
         list.length ? h('button', { className: 'link', onClick: function () { confirm[1](true); } }, 'Clear all test orders') : null),
       props.user ? h('div', { className: 'danger-zone' }, h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Signed in as ' + props.user), h('button', { className: 'link', onClick: props.onSignOut }, 'Sign out')) : null,
+      loyal[0] ? h(LoyaltySheet, { onClose: function () { loyal[1](false); } }) : null,
       settle[0] ? h(SettleSheet, { onClose: function () { settle[1](false); } }) : null,
       paying[0] ? h(PaySheet, { order: paying[0], orderId: paying[0].id, sourceText: source(paying[0]), sentNote: '', onPaid: function (res, d) { var n = takeDough(applyDiscount(clone(paying[0]), d)); n.paid = true; n.paidAt = Date.now(); n.payment = res; if (res.method === 'charity') n.charity = true; if (n.status === 'open') n.status = 'done'; saveOrder(n); }, onClose: function () { paying[1](null); } }) : null);
+  }
+
+  /* ------------------------------------------------------------------ loyalty list: who has a free pizza waiting */
+  function LoyaltySheet(props) {
+    var S = useStore(), all = useState(null);
+    useEffect(function () {
+      var local = Object.keys(Store.orders).map(function (k) { return Store.orders[k]; });
+      if (!Store.db) { all[1](local); return; }
+      Store.db.collection('orders').get().then(function (snap) {
+        var m = {}; snap.docs.forEach(function (d) { m[d.id] = fromDb(d.data()); }); local.forEach(function (o) { m[o.id] = o; });
+        all[1](Object.keys(m).map(function (k) { return m[k]; }));
+      }).catch(function () { toast('Couldn’t load all orders. Check the connection.'); all[1](local); });
+    }, []);
+    var by = {}; (all[0] || []).forEach(function (o) { if (phoneOk(o.phone)) (by[o.phone] = by[o.phone] || []).push(o); });
+    var people = Object.keys(by).map(function (ph) { var l = loyaltyFrom(by[ph]); l.phone = ph; return l; }).filter(function (l) { return l.counted > 0 || l.redeemed > 0; });
+    var due = people.filter(function (l) { return l.available > 0; }).sort(function (a, b) { return b.available - a.available || b.counted - a.counted; });
+    var rest = people.filter(function (l) { return !l.available; }).sort(function (a, b) { return b.progress - a.progress || b.counted - a.counted; });
+    function row(l) {
+      return h('div', { key: l.phone, className: 'settle-row' + (l.available ? ' settle-keep' : '') },
+        h('span', null, l.available ? '🎁' : ''),
+        h('span', { className: 'o-name' }, h('span', { className: 'item o-who' }, l.name || 'No name'), h('span', { className: 'order-no o-code' }, l.phone)),
+        h('span', { className: 'meta settle-who' }, l.counted + ' pizzas bought · ' + l.redeemed + ' free used'),
+        h('span', { className: 'sticker' }, l.available ? l.available + ' FREE WAITING' : l.progress + ' / ' + LOYALTY_EVERY),
+        h('span'));
+    }
+    return h('div', { className: 'scrim', onClick: function (e) { if (e.target === e.currentTarget) props.onClose(); } },
+      h('div', { className: 'sheet ps-card settle-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Free pizzas' },
+        h('div', { className: 'sheet-head' },
+          h('div', { className: 'ps-col', style: { gap: '2px' } }, h('h2', { className: 'title ps-up', style: { margin: 0 } }, 'Free pizzas (loyalty)'),
+            h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Every ' + LOYALTY_EVERY + ' paid pizzas earn 1 free pizza. Customers are matched by phone number.')),
+          h('button', { className: 'close ps-press', onClick: props.onClose, 'aria-label': 'Close' }, h(M.Icon, { name: 'x', large: true }))),
+        h('div', { className: 'settle-list', style: { maxHeight: '60vh' } }, all[0] == null ? h('div', { className: 'empty meta' }, 'Loading customers…') :
+          !people.length ? h('div', { className: 'empty meta' }, 'No customers with a phone number yet.') :
+          h(React.Fragment, null,
+            h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, due.length ? due.length + ' customer' + (due.length > 1 ? 's have' : ' has') + ' a free pizza waiting' : 'Nobody has a free pizza waiting right now')),
+            due.map(row),
+            rest.length ? h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'On the way')) : null,
+            rest.map(row)))));
   }
 
   /* ------------------------------------------------------------------ mark unpaid orders as paid (settle up) */
