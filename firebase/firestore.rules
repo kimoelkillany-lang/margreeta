@@ -31,7 +31,7 @@ service cloud.firestore {
       return orderId.matches('^MG-[A-Z0-9]{6}$') && d.id == orderId
         && d.keys().hasOnly(['id', 'createdAt', 'firedAt', 'updatedAt', 'receivedAt', 'channel', 'status', 'paid',
              'customer', 'phone', 'compound', 'unit', 'fulfillment', 'pickupTime', 'notes', 'websitePayment',
-             'promoCode', 'discount', 'total', 'lang', 'lines'])
+             'promoCode', 'discount', 'deliveryFee', 'total', 'lang', 'lines'])
         && d.keys().hasAll(['createdAt', 'receivedAt', 'lines', 'total'])
         && d.channel == 'website' && d.status == 'kitchen' && d.paid == false
         && d.receivedAt == request.time
@@ -39,6 +39,7 @@ service cloud.firestore {
         && d.lines is list && d.lines.size() >= 1 && d.lines.size() <= 40
         && d.total is number && d.total >= 0 && d.total <= 50000
         && (!('discount' in d) || (d.discount is number && d.discount >= 0 && d.discount <= d.total + 50000))
+        && (!('deliveryFee' in d) || (d.deliveryFee is number && d.deliveryFee >= 0 && d.deliveryFee <= 500))
         && shortText(d, 'customer', 80) && shortText(d, 'phone', 20) && shortText(d, 'compound', 80)
         && shortText(d, 'unit', 200) && shortText(d, 'pickupTime', 40) && shortText(d, 'notes', 300)
         && shortText(d, 'promoCode', 20) && shortText(d, 'websitePayment', 20) && shortText(d, 'fulfillment', 20)
