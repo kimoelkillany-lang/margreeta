@@ -58,8 +58,10 @@
     { id: 'water', cat: 'drinks', name: 'Water', ar: 'مياه معدنية', price: 25, variants: ['Still'], desc: 'Mineral · 600ml' }
   ];
   var BY_ID = {}; MENU.forEach(function (m) { BY_ID[m.id] = m; });
-  var CHANNELS = [['pickup', 'Pickup'], ['delivery', 'Delivery'], ['website', 'margreeta.com'], ['talabat', 'Talabat'], ['clubhouse', 'Clubhouse']]; // all channels, for labels and reports
-  var COUNTER_CHANNELS = ['clubhouse', 'pickup', 'delivery']; // the choices under New order, in this order
+  var CHANNELS = [['pickup', 'Pickup'], ['delivery', 'Delivery'], ['website', 'margreeta.com'], ['talabat', 'Talabat'], ['clubhouse', 'Clubhouse'], ['cafe', 'Cafe']]; // all channels, for labels and reports
+  var COUNTER_CHANNELS = ['clubhouse', 'pickup', 'delivery', 'cafe'];
+  // Cafe orders are anonymous: no customer name or phone asked for or saved.
+  var NO_CUSTOMER = ['cafe']; // the choices under New order, in this order
   var COMPOUNDS = ['Mountain View Chillout Park', 'Grand Heights', 'Green 5', 'NEOM October'];
 
   /* ------------------------------------------------------------------ helpers */
@@ -539,8 +541,9 @@
     function changeSel(fn) { set({ lines: draft.lines.map(function (l) { return l.key === sel[0] ? fn(Object.assign({}, l)) : l; }).filter(Boolean) }); }
     function validate() {
       if (!draft.lines.some(function (l) { return l.state !== 'void'; })) { err[1]('Add at least one item.'); return false; }
-      if (!nameOk(draft.customer)) { err[1]('Enter the customer\u2019s full name: at least two names.'); checked[1](true); return false; }
-      if (!phoneOk(draft.phone)) { err[1]('Enter an 11-digit phone number, e.g. 01012345678.'); checked[1](true); return false; }
+      var anon = NO_CUSTOMER.indexOf(draft.channel) >= 0;
+      if (!anon && !nameOk(draft.customer)) { err[1]('Enter the customer\u2019s full name: at least two names.'); checked[1](true); return false; }
+      if (!anon && !phoneOk(draft.phone)) { err[1]('Enter an 11-digit phone number, e.g. 01012345678.'); checked[1](true); return false; }
       if (draft.channel === 'delivery' && !draft.compound) { err[1]('Pick the compound for this delivery.'); return false; }
       err[1](''); checked[1](false); return true;
     }
@@ -588,9 +591,9 @@
             draft.id ? h('span', { className: 'ps-col', style: { gap: '0', minWidth: 0 } }, h('span', { className: 'title ps-up' }, orderName(draft)), orderName(draft) !== draft.id ? h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, draft.id) : null) : h('span', { className: 'title ps-up' }, 'New order'),
             existing ? h(M.StatusBadge, { status: existing.paid ? 'paid' : existing.status === 'ready' ? 'ready' : existing.status === 'kitchen' ? 'firing' : 'neutral' }, existing.paid ? 'Paid' : existing.status === 'kitchen' ? 'In kitchen' : existing.status === 'ready' ? 'Ready' : 'Open') : null),
           h('div', { className: 'chan-row', role: 'radiogroup', 'aria-label': 'Channel' }, CHANNELS.filter(function (c) { return COUNTER_CHANNELS.indexOf(c[0]) >= 0; }).sort(function (a, b) { return COUNTER_CHANNELS.indexOf(a[0]) - COUNTER_CHANNELS.indexOf(b[0]); }).map(function (c) {
-            return h('button', { key: c[0], role: 'radio', 'aria-checked': draft.channel === c[0] ? 'true' : 'false', className: 'chan ps-press', onClick: function () { set({ channel: c[0] }); } }, c[1]);
+            return h('button', { key: c[0], role: 'radio', 'aria-checked': draft.channel === c[0] ? 'true' : 'false', className: 'chan ps-press', onClick: function () { set(NO_CUSTOMER.indexOf(c[0]) >= 0 ? { channel: c[0], customer: '', phone: '' } : { channel: c[0] }); checked[1](false); err[1](''); } }, c[1]);
           })),
-          h('div', { className: 'fields' },
+          NO_CUSTOMER.indexOf(draft.channel) >= 0 ? h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Cafe order · no customer name or phone needed') : h('div', { className: 'fields' },
             h('input', { id: 'cust-name', className: 'field', placeholder: 'Customer full name', autoComplete: 'off', value: draft.customer, onChange: function (e) { set({ customer: e.target.value }); }, 'aria-label': 'Customer full name', 'aria-invalid': checked[0] && !nameOk(draft.customer) ? 'true' : undefined }),
             h('input', { id: 'cust-phone', className: 'field', placeholder: 'Phone (11 digits)', inputMode: 'numeric', autoComplete: 'off', value: draft.phone, onChange: function (e) { set({ phone: cleanPhone(e.target.value) }); }, 'aria-label': 'Phone, 11 digits', 'aria-invalid': checked[0] && !phoneOk(draft.phone) ? 'true' : undefined }),
             draft.channel === 'delivery' ? h('select', { id: 'compound', className: 'field', value: draft.compound, onChange: function (e) { set({ compound: e.target.value }); }, 'aria-label': 'Compound' },
