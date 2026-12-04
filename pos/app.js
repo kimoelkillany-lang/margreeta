@@ -764,7 +764,7 @@
     return '﻿' + rows.map(function (r) { return r.map(esc).join(','); }).join('\r\n');
   }
   function Orders(props) {
-    var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null), settle = useState(false), loyal = useState(false);
+    var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null), settle = useState(false), loyal = useState(false), moveDay = useState(false);
     var range = useState(lsGet('mg-pos-range', 'today'));
     var now = new Date(), ym = useState([now.getFullYear(), now.getMonth()]);
     useEffect(function () { if (range[0] === 'month') ensureMonth(ym[0]); }, [range[0], ym[0][0], ym[0][1]]);
@@ -827,12 +827,96 @@
       h('div', { className: 'danger-zone' }, confirm[0] ?
         h(React.Fragment, null, h('span', { className: 'body' }, 'Delete all ' + list.length + ' orders, from every month and every screen? This can\'t be undone.'), h(M.Button, { variant: 'danger', onClick: function () { deleteAll(); confirm[1](false); toast('All test orders cleared'); } }, 'Delete all'), h(M.Button, { variant: 'quiet', onClick: function () { confirm[1](false); } }, 'Keep them')) :
         h('button', { className: 'link', onClick: function () { loyal[1](true); } }, '🎁 Free pizzas (loyalty)'),
+        h('button', { className: 'link', onClick: function () { moveDay[1](true); } }, 'Move orders to another day…'),
         h('button', { className: 'link', onClick: function () { settle[1](true); } }, 'Mark unpaid orders as paid…'),
         list.length ? h('button', { className: 'link', onClick: function () { confirm[1](true); } }, 'Clear all test orders') : null),
       props.user ? h('div', { className: 'danger-zone' }, h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Signed in as ' + props.user), h('button', { className: 'link', onClick: props.onSignOut }, 'Sign out')) : null,
+      moveDay[0] ? h(MoveDaySheet, { onClose: function () { moveDay[1](false); } }) : null,
       loyal[0] ? h(LoyaltySheet, { onClose: function () { loyal[1](false); } }) : null,
       settle[0] ? h(SettleSheet, { onClose: function () { settle[1](false); } }) : null,
       paying[0] ? h(PaySheet, { order: paying[0], orderId: paying[0].id, sourceText: source(paying[0]), sentNote: '', onPaid: function (res, d) { var n = takeDough(applyDiscount(clone(paying[0]), d)); n.paid = true; n.paidAt = Date.now(); n.payment = res; if (res.method === 'charity') n.charity = true; if (n.status === 'open') n.status = 'done'; saveOrder(n); }, onClose: function () { paying[1](null); } }) : null);
+  }
+
+  /* ------------------------------------------------------------------ move orders to another day */
+  // Moves every order placed between two days onto one day. Each order keeps its time of day, items, prices,
+  // payment and customer; all its timestamps shift by the same amount. The original date is kept (movedFrom) so it can be undone.
+  var TIME_KEYS = ['createdAt', 'firedAt', 'readyAt', 'doneAt', 'paidAt', 'payLaterAt', 'receivedAt'];
+  function dayStart(key) { var a = String(key).split('-').map(Number); return new Date(a[0], a[1] - 1, a[2]).getTime(); }
+  // Shift all of an order's times by delta, keeping every one of them inside the target day
+  // (e.g. paid just after midnight stays on that day, at 23:59). The exact original times are kept in movedOrig for Undo.
+  function shiftOrder(o, delta, key) {
+    var n = clone(o), end = dayStart(key) + 864e5 - 1, orig = { lines: {} };
+    TIME_KEYS.forEach(function (k) { if (typeof n[k] === 'number') { orig[k] = n[k]; n[k] = Math.min(n[k] + delta, end); } });
+    (n.lines || []).forEach(function (l) { if (typeof l.firedAt === 'number') { orig.lines[l.key] = l.firedAt; l.firedAt = Math.min(l.firedAt + delta, end); } });
+    if (!n.movedOrig) n.movedOrig = orig;
+    return n;
+  }
+  function unshiftOrder(o) {
+    var n = clone(o), orig = n.movedOrig || {};
+    TIME_KEYS.forEach(function (k) { if (typeof orig[k] === 'number') n[k] = orig[k]; });
+    (n.lines || []).forEach(function (l) { if (orig.lines && typeof orig.lines[l.key] === 'number') l.firedAt = orig.lines[l.key]; });
+    delete n.movedOrig; delete n.movedFrom; delete n.movedAt;
+    return n;
+  }
+  function deltaToDay(o, key) {
+    var c = new Date(o.createdAt), t = new Date(dayStart(key));
+    return new Date(t.getFullYear(), t.getMonth(), t.getDate(), c.getHours(), c.getMinutes(), c.getSeconds(), c.getMilliseconds()).getTime() - o.createdAt;
+  }
+  function dayText(ts) { var d = new Date(ts); return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()].slice(0, 3); }
+  function MoveDaySheet(props) {
+    var S = useStore(), now = Date.now();
+    var from = useState(dayKey(now - 6 * 864e5)), until = useState(dayKey(now)), to = useState(dayKey(now));
+    var loaded = useState(null), busy = useState(false), done = useState(null), ver = useState(0);
+    useEffect(function () {
+      loaded[1](null);
+      var s0 = dayStart(from[0]), e0 = dayStart(until[0]) + 864e5;
+      var local = Object.keys(Store.orders).map(function (k) { return Store.orders[k]; }).filter(function (o) { return o.createdAt >= s0 && o.createdAt < e0; });
+      if (!Store.db) { loaded[1](local); return; }
+      Store.db.collection('orders').where('createdAt', '>=', s0).where('createdAt', '<', e0).get().then(function (snap) {
+        var m = {}; snap.docs.forEach(function (d) { m[d.id] = fromDb(d.data()); }); local.forEach(function (o) { m[o.id] = o; });
+        loaded[1](Object.keys(m).map(function (k) { return m[k]; }));
+      }).catch(function () { toast('Couldn’t load the orders. Check the connection.'); loaded[1](local); });
+    }, [from[0], until[0], ver[0]]);
+    var valid = from[0] && until[0] && to[0] && dayStart(from[0]) <= dayStart(until[0]);
+    var all = (loaded[0] || []).slice().sort(function (a, b) { return a.createdAt - b.createdAt; });
+    var rows = all.filter(function (o) { return dayKey(o.createdAt) !== to[0]; });
+    var undoable = all.filter(function (o) { return o.movedOrig && dayKey(o.createdAt) === to[0]; });
+    var sum = rows.filter(function (o) { return o.status !== 'void'; }).reduce(function (a, o) { return a + orderTotal(o); }, 0);
+    function apply() {
+      busy[1](true);
+      Promise.all(rows.map(function (o) { var n = shiftOrder(o, deltaToDay(o, to[0]), to[0]); if (n.movedFrom == null) n.movedFrom = o.createdAt; n.movedAt = Date.now(); return saveOrder(n); }))
+        .then(function () { done[1](rows.length + ' orders moved to ' + dayText(dayStart(to[0]))); toast(rows.length + ' orders moved'); busy[1](false); ver[1](ver[0] + 1); });
+    }
+    function undo() {
+      busy[1](true);
+      Promise.all(undoable.map(function (o) { return saveOrder(unshiftOrder(o)); }))
+        .then(function () { done[1](undoable.length + ' orders put back on their original days'); toast('Move undone'); busy[1](false); ver[1](ver[0] + 1); });
+    }
+    function dateField(id, label, st) { return h('label', { className: 'ps-col', style: { gap: '4px', flex: '1 1 150px' } }, h('span', { className: 'sticker sec-label' }, label), h('input', { id: id, type: 'date', className: 'field', value: st[0], onChange: function (e) { st[1](e.target.value); done[1](null); } })); }
+    return h('div', { className: 'scrim', onClick: function (e) { if (e.target === e.currentTarget && !busy[0]) props.onClose(); } },
+      h('div', { className: 'sheet ps-card settle-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Move orders to another day' },
+        h('div', { className: 'sheet-head' },
+          h('div', { className: 'ps-col', style: { gap: '2px' } }, h('h2', { className: 'title ps-up', style: { margin: 0 } }, 'Move orders to another day'),
+            h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Only the day changes. Each order keeps its time, items, prices, payment and customer, and can be moved back with Undo.')),
+          h('button', { className: 'close ps-press', onClick: props.onClose, 'aria-label': 'Close' }, h(M.Icon, { name: 'x', large: true }))),
+        h('div', { className: 'sheet-sec', style: { flexDirection: 'row', flexWrap: 'wrap', gap: '12px' } },
+          dateField('move-from', 'Orders from', from), dateField('move-until', 'Until (including)', until), dateField('move-to', 'Move them to', to)),
+        done[0] ? h('div', { className: 'paid-body' }, h('div', { className: 'title' }, done[0])) : null,
+        h('div', { className: 'settle-list' }, !valid ? h('div', { className: 'empty meta' }, 'Pick the dates.') : loaded[0] == null ? h('div', { className: 'empty meta' }, 'Loading orders…') :
+          !rows.length ? h('div', { className: 'empty meta' }, 'No orders to move in these dates' + (undoable.length ? ' (' + undoable.length + ' already moved to this day).' : '.')) :
+          rows.map(function (o) {
+            var nt = o.createdAt + deltaToDay(o, to[0]);
+            return h('div', { key: o.id, className: 'settle-row' },
+              h('span'),
+              h('span', { className: 'o-name' }, h('span', { className: 'item o-who' }, orderName(o)), orderName(o) !== o.id ? h('span', { className: 'order-no o-code' }, o.id) : null),
+              h('span', { className: 'meta settle-who' }, dayText(o.createdAt) + ' ' + clock(o.createdAt) + '  →  ' + dayText(nt) + ' ' + clock(nt)),
+              h('span', { className: 'sticker' }, o.status === 'void' ? 'VOID' : o.paid ? 'PAID' : 'UNPAID'),
+              h('span', { className: 'price' }, fmt(orderTotal(o))));
+          })),
+        h('div', { className: 'sheet-foot' },
+          undoable.length ? h(M.Button, { size: 'lg', disabled: busy[0], onClick: undo }, 'Undo: put back ' + undoable.length) : null,
+          h(M.Button, { variant: 'primary', size: 'lg', className: 'grow', disabled: !valid || !rows.length || busy[0], onClick: apply, amount: egp(sum) },
+            busy[0] ? 'Saving…' : 'Move ' + rows.length + ' orders to ' + (to[0] ? dayText(dayStart(to[0])) : '…')))));
   }
 
   /* ------------------------------------------------------------------ loyalty list: who has a free pizza waiting */
