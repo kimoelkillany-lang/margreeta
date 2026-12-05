@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rate your Margreeta</title>
+<meta name="description" content="Tell Margreeta how your pizza was.">
+<meta name="theme-color" content="#FC0000">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bungee&family=Caveat:wght@700&family=Lilita+One&family=Noto+Kufi+Arabic:wght@500;700&family=Space+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{--red:#FC0000;--gold:#F2E19C;--ink:#000;--paper:#fff;--muted:#595959}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{min-height:100vh;background:var(--red);color:var(--ink);font-family:'Space Grotesk',Arial,sans-serif;-webkit-font-smoothing:antialiased;padding:max(20px,env(safe-area-inset-top)) 16px max(32px,env(safe-area-inset-bottom))}
+html[lang=ar] body{font-family:'Noto Kufi Arabic','Space Grotesk',sans-serif}
+.wrap{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.logo{height:46px;width:auto;display:block}
+.lang{font-family:Bungee,sans-serif;font-size:13px;letter-spacing:.04em;background:var(--paper);color:var(--ink);border:2px solid var(--ink);border-radius:999px;box-shadow:3px 3px 0 var(--ink);padding:8px 14px;cursor:pointer;min-height:40px}
+h1{margin:6px 0 0;font-family:'Lilita One',sans-serif;font-weight:400;font-size:44px;line-height:46px;color:var(--paper);text-transform:uppercase;text-shadow:4px 4px 0 var(--ink)}
+html[lang=ar] h1{font-family:'Noto Kufi Arabic',sans-serif;font-weight:700;font-size:36px;line-height:54px;text-transform:none}
+.sub{margin:10px 0 0;color:var(--gold);font-weight:500;font-size:16px}
+.card{background:var(--paper);border:3px solid var(--ink);border-radius:18px;box-shadow:6px 6px 0 var(--ink);padding:20px;display:flex;flex-direction:column;gap:22px}
+.label{font-family:Bungee,sans-serif;font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+html[lang=ar] .label{font-family:'Noto Kufi Arabic',sans-serif;font-weight:700;font-size:14px;letter-spacing:0}
+.stars{display:flex;gap:6px}
+.star{flex:1;max-width:64px;aspect-ratio:1;border:2px solid var(--ink);border-radius:12px;background:var(--paper);box-shadow:3px 3px 0 var(--ink);cursor:pointer;display:grid;place-items:center;padding:0;transition:transform 60ms}
+.star svg{width:62%;height:62%;fill:#fff;stroke:var(--ink);stroke-width:1.4}
+.star.on{background:var(--gold)}
+.star.on svg{fill:var(--red)}
+.star:active,.chip:active,.send:active{transform:translate(3px,3px);box-shadow:none}
+.mood{font-family:Caveat,cursive;font-weight:700;font-size:28px;color:var(--red);min-height:30px;margin:8px 0 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:inherit;font-weight:500;font-size:15px;min-height:44px;padding:0 14px;border:2px solid var(--ink);border-radius:10px;background:var(--paper);color:var(--ink);box-shadow:3px 3px 0 var(--ink);cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--gold);box-shadow:3px 3px 0 var(--red)}
+textarea,input{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--paper);border:2px solid var(--ink);border-radius:10px;padding:12px}
+textarea{min-height:110px;resize:vertical}
+textarea::placeholder,input::placeholder{color:#767676}
+textarea:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.send{font-family:'Lilita One',sans-serif;font-size:24px;text-transform:uppercase;letter-spacing:.02em;min-height:60px;border:3px solid var(--ink);border-radius:12px;background:var(--ink);color:var(--gold);box-shadow:5px 5px 0 var(--red);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:10px;width:100%}
+html[lang=ar] .send{font-family:'Noto Kufi Arabic',sans-serif;font-weight:700;font-size:20px;text-transform:none}
+.send[disabled]{background:#e6e6e6;color:#767676;border-color:#767676;box-shadow:none;cursor:not-allowed}
+.hint{margin:0;font-size:14px;color:var(--muted);text-align:center}
+.thanks{display:none;text-align:center;align-items:center}
+.thanks.show{display:flex}
+.thanks h2{margin:0;font-family:'Lilita One',sans-serif;font-weight:400;font-size:38px;line-height:40px;text-transform:uppercase;color:var(--red);text-shadow:3px 3px 0 var(--ink)}
+html[lang=ar] .thanks h2{font-family:'Noto Kufi Arabic',sans-serif;font-weight:700;font-size:30px;line-height:46px;text-transform:none}
+.links{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.links a{font-family:Bungee,sans-serif;font-size:14px;color:var(--ink);text-decoration:none;border:2px solid var(--ink);border-radius:999px;padding:10px 16px;background:var(--gold);box-shadow:3px 3px 0 var(--ink)}
+.foot{text-align:center;color:var(--gold);font-family:Bungee,sans-serif;font-size:12px;letter-spacing:.06em}
+.foot a{color:var(--gold)}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="top">
+    <img class="logo" src="/assets/logo-margreeta.png" alt="Margreeta" onerror="this.replaceWith(Object.assign(document.createElement('span'),{textContent:'MARGREETA',style:'font-family:Bungee;color:#F2E19C;font-size:24px'}))">
+    <button class="lang" id="lang" type="button">عربي</button>
+  </div>
+
+  <div>
+    <h1 data-t="title">How was your pizza?</h1>
+    <p class="sub" data-t="sub">Takes 20 seconds. Every word reaches our kitchen.</p>
+  </div>
+
+  <form class="card" id="form" novalidate>
+    <div>
+      <p class="label" id="starsLabel" data-t="rate">Your rating</p>
+      <div class="stars" role="radiogroup" aria-labelledby="starsLabel" id="stars"></div>
+      <p class="mood" id="mood" aria-live="polite"></p>
+    </div>
+
+    <div>
+      <p class="label" id="pizzaLabel" data-t="had">What did you have?</p>
+      <div class="chips" id="pizzas" role="group" aria-labelledby="pizzaLabel"></div>
+    </div>
+
+    <div>
+      <label class="label" for="comment" data-t="tell">Tell us more</label>
+      <textarea id="comment" maxlength="600" data-ph="tellPh" placeholder="The crust, the toppings, the delivery… anything."></textarea>
+    </div>
+
+    <div>
+      <label class="label" for="name" data-t="name">Your name (optional)</label>
+      <input id="name" maxlength="60" autocomplete="given-name" data-ph="namePh" placeholder="So we know who to thank">
+    </div>
+
+    <button class="send" id="send" type="submit" disabled>
+      <span data-t="send">Send my review</span>
+    </button>
+    <p class="hint" data-t="hint">Opens WhatsApp with your review ready. Just tap send.</p>
+  </form>
+
+  <section class="card thanks" id="thanks" aria-live="polite">
+    <h2 data-t="thx">Thank you!</h2>
+    <p data-t="thxSub" style="margin:0">Your review means a lot to a small kitchen.</p>
+    <div class="links">
+      <a href="https://margreeta.com" data-t="again">Order again</a>
+      <a href="/menu.pdf" data-t="menu">See the menu</a>
+      <a href="https://instagram.com/margreeta.eg">@margreeta.eg</a>
+    </div>
+  </section>
+
+  <p class="foot">margreeta.com · <a href="mailto:info@margreeta.com">info@margreeta.com</a></p>
+</main>
+
+<script>
+(function () {
+  var WHATSAPP = '201055788000';
+  var PIZZAS = [
+    ['Margherita', 'مارجريتا'], ['Diavola', 'ديابولا'], ['Veggi', 'فيجي'],
+    ['Red Funghi', 'فونجي أحمر'], ['White Funghi', 'فونجي أبيض'], ['Marinara', 'مارينارا'],
+    ['Hot Honey Pepperoni', 'بيبروني بالعسل الحار'], ['Cheese Lovers', 'عشاق الجبنة'],
+    ['Pastrami', 'باسترامي'], ['Nutella Star', 'نوتيلا ستار']
+  ];
+  var T = {
+    en: { title: 'How was your pizza?', sub: 'Takes 20 seconds. Every word reaches our kitchen.', rate: 'Your rating',
+      had: 'What did you have?', tell: 'Tell us more', tellPh: 'The crust, the toppings, the delivery… anything.',
+      name: 'Your name (optional)', namePh: 'So we know who to thank', send: 'Send my review',
+      hint: 'Opens WhatsApp with your review ready. Just tap send.', thx: 'Thank you!',
+      thxSub: 'Your review means a lot to a small kitchen.', again: 'Order again', menu: 'See the menu',
+      moods: ['', 'Oh no. Tell us what went wrong.', 'Not great. Help us fix it.', 'Okay… what would make it a 5?', 'Almost perfect!', 'Ate. Left no crumbs.'],
+      star: 'stars', lang: 'عربي' },
+    ar: { title: 'البيتزا كانت عاملة إيه؟', sub: '٢٠ ثانية بس. وكل كلمة بتوصل للمطبخ.', rate: 'تقييمك',
+      had: 'طلبت إيه؟', tell: 'احكيلنا أكتر', tellPh: 'العجينة، الإضافات، التوصيل… أي حاجة.',
+      name: 'اسمك (اختياري)', namePh: 'عشان نعرف نشكر مين', send: 'ابعت تقييمي',
+      hint: 'هيفتح واتساب والتقييم جاهز. اضغط إرسال بس.', thx: 'شكرًا!',
+      thxSub: 'رأيك فارق جدًا مع مطبخ صغير زينا.', again: 'اطلب تاني', menu: 'شوف المنيو',
+      moods: ['', 'لا! قولنا إيه اللي حصل.', 'مش أحسن حاجة. ساعدنا نصلحها.', 'كويسة… إيه اللي يخليها ٥؟', 'تقريبًا مثالية!', 'خلصت ومفيش فتفوتة.'],
+      star: 'نجوم', lang: 'English' }
+  };
+  var lang = 'en', rating = 0, picked = {};
+  var $ = function (id) { return document.getElementById(id); };
+  var STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.5 1.3 6.6L12 17.2l-5.9 3.3 1.3-6.6-4.9-4.5 6.6-.8z"/></svg>';
+
+  function renderStars() {
+    var box = $('stars'); box.innerHTML = '';
+    for (var i = 1; i <= 5; i++) (function (n) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'star' + (n <= rating ? ' on' : '');
+      b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', n === rating ? 'true' : 'false');
+      b.setAttribute('aria-label', n + ' ' + T[lang].star); b.innerHTML = STAR;
+      b.onclick = function () { rating = n; renderStars(); $('mood').textContent = T[lang].moods[n]; $('send').disabled = false; };
+      box.appendChild(b);
+    })(i);
+  }
+  function renderPizzas() {
+    var box = $('pizzas'); box.innerHTML = '';
+    PIZZAS.forEach(function (p) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip'; b.textContent = lang === 'ar' ? p[1] : p[0];
+      b.setAttribute('aria-pressed', picked[p[0]] ? 'true' : 'false');
+      b.onclick = function () { picked[p[0]] = !picked[p[0]]; b.setAttribute('aria-pressed', picked[p[0]] ? 'true' : 'false'); };
+      box.appendChild(b);
+    });
+  }
+  function applyLang() {
+    document.documentElement.lang = lang; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.querySelectorAll('[data-t]').forEach(function (el) { el.textContent = T[lang][el.getAttribute('data-t')]; });
+    document.querySelectorAll('[data-ph]').forEach(function (el) { el.placeholder = T[lang][el.getAttribute('data-ph')]; });
+    $('lang').textContent = T[lang].lang;
+    $('mood').textContent = rating ? T[lang].moods[rating] : '';
+    renderStars(); renderPizzas();
+  }
+  $('lang').onclick = function () { lang = lang === 'en' ? 'ar' : 'en'; applyLang(); };
+
+  $('form').onsubmit = function (e) {
+    e.preventDefault();
+    if (!rating) return;
+    var had = PIZZAS.filter(function (p) { return picked[p[0]]; }).map(function (p) { return p[0]; });
+    var lines = [
+      'Margreeta review: ' + '★'.repeat(rating) + '☆'.repeat(5 - rating) + ' (' + rating + '/5)',
+      had.length ? 'Had: ' + had.join(', ') : '',
+      $('comment').value.trim() ? 'Comment: ' + $('comment').value.trim() : '',
+      $('name').value.trim() ? 'From: ' + $('name').value.trim() : ''
+    ].filter(Boolean);
+    window.open('https://wa.me/' + WHATSAPP + '?text=' + encodeURIComponent(lines.join('\n')), '_blank');
+    $('form').style.display = 'none'; $('thanks').classList.add('show');
+  };
+
+  if ((navigator.language || '').toLowerCase().indexOf('ar') === 0) lang = 'ar';
+  applyLang();
+})();
+</script>
+</body>
+</html>
