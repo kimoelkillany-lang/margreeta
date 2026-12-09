@@ -45,17 +45,17 @@
   var MAKE_IT_YOURS = [['Buffalo mozzarella', 30], ['Parmesan', 35], ['Mushroom', 30], ['Olive oil', 20], ['Chili flakes', 15]];
   var NUTELLA_TOPS = [['Nuts', 45], ['Marshmallows', 45], ["M&M's", 45]];
   var MENU = [
-    { id: 'margherita', cat: 'italy', name: 'Margherita', ar: 'مارجريتا', prices: [60, 160, 260], extra: ['Extra basil', 15], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil' },
-    { id: 'diavola', cat: 'italy', name: 'Diavola', ar: 'ديابولا', prices: [80, 220, 360], extra: ['Extra salami', 35], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Salami · Olive oil' },
-    { id: 'veggi', cat: 'italy', name: 'Veggi', ar: 'فيجي', prices: [65, 180, 290], extra: ['Extra arugula', 20], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Olive oil · Onion · Green pepper · Arugula' },
-    { id: 'funghi-red', cat: 'italy', name: 'Red Funghi', ar: 'فونجي أحمر', photo: 'funghi-red', prices: [75, 210, 340], tags: ['chefs'], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil · Fresh mushroom' },
-    { id: 'funghi-white', cat: 'italy', name: 'White Funghi', ar: 'فونجي أبيض', photo: 'funghi', prices: [80, 220, 355], tags: ['chefs'], desc: 'Fresh cream base · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil · Fresh mushroom' },
+    { id: 'margherita', cat: 'italy', name: 'Margherita', ar: 'مارجريتا', prices: [null, 160, 260], extra: ['Extra basil', 15], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil' },
+    { id: 'diavola', cat: 'italy', name: 'Diavola', ar: 'ديابولا', prices: [null, 220, 360], extra: ['Extra salami', 35], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Salami · Olive oil' },
+    { id: 'veggi', cat: 'italy', name: 'Veggi', ar: 'فيجي', prices: [null, 180, 290], extra: ['Extra arugula', 20], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Olive oil · Onion · Green pepper · Arugula' },
+    { id: 'funghi-red', cat: 'italy', name: 'Red Funghi', ar: 'فونجي أحمر', photo: 'funghi-red', prices: [null, 210, 340], tags: ['chefs'], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil · Fresh mushroom' },
+    { id: 'funghi-white', cat: 'italy', name: 'White Funghi', ar: 'فونجي أبيض', photo: 'funghi', prices: [null, 220, 355], tags: ['chefs'], desc: 'Fresh cream base · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil · Fresh mushroom' },
     // Old single Funghi: no longer on sale (hidden), kept so past orders still count as pizzas in reports.
-    { id: 'funghi', cat: 'italy', name: 'Funghi', ar: 'فونجي', hidden: true, prices: [75, 210, 340], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil · Fresh mushroom' },
-    { id: 'marinara', cat: 'italy', name: 'Marinara', ar: 'مارينارا', prices: [50, 135, 215], extra: ['Extra garlic', 15], desc: 'Tomato sauce · Parmesan · Fresh basil · Extra virgin olive oil · Garlic' },
-    { id: 'hot-honey-pepperoni', cat: 'america', name: 'Hot Honey Pepperoni', short: 'Hot Honey Pep', ar: 'بيبروني بالعسل الحار', prices: [85, 240, 390], extra: ['Extra pepperoni', 30], tags: ['chefs', 'spicy'], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Pepperoni · Hot honey sauce' },
-    { id: 'cheese-lovers', cat: 'america', name: 'Cheese Lovers', ar: 'عشاق الجبنة', prices: [80, 215, 350], extra: ['Extra blue cheese', 35], desc: 'Tomato sauce · Mozzarella · Parmesan · Blue cheese' },
-    { id: 'pastrami', cat: 'egypt', name: 'Pastrami', ar: 'باسترامي', prices: [80, 225, 365], extra: ['Extra pastrami', 40], tags: ['chefs'], desc: 'Tomato sauce · Buffalo mozzarella · Premium pastrami · Fresh parsley · Extra virgin olive oil' },
+    { id: 'funghi', cat: 'italy', name: 'Funghi', ar: 'فونجي', hidden: true, prices: [null, 210, 340], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil · Fresh mushroom' },
+    { id: 'marinara', cat: 'italy', name: 'Marinara', ar: 'مارينارا', prices: [null, 135, 215], extra: ['Extra garlic', 15], desc: 'Tomato sauce · Parmesan · Fresh basil · Extra virgin olive oil · Garlic' },
+    { id: 'hot-honey-pepperoni', cat: 'america', name: 'Hot Honey Pepperoni', short: 'Hot Honey Pep', ar: 'بيبروني بالعسل الحار', prices: [null, 240, 390], extra: ['Extra pepperoni', 30], tags: ['chefs', 'spicy'], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Pepperoni · Hot honey sauce' },
+    { id: 'cheese-lovers', cat: 'america', name: 'Cheese Lovers', ar: 'عشاق الجبنة', prices: [null, 215, 350], extra: ['Extra blue cheese', 35], desc: 'Tomato sauce · Mozzarella · Parmesan · Blue cheese' },
+    { id: 'pastrami', cat: 'egypt', name: 'Pastrami', ar: 'باسترامي', prices: [null, 225, 365], extra: ['Extra pastrami', 40], tags: ['chefs'], desc: 'Tomato sauce · Buffalo mozzarella · Premium pastrami · Fresh parsley · Extra virgin olive oil' },
     { id: 'nutella-star', cat: 'nutella', name: 'Nutella Star', ar: 'نجمة نوتيلا', prices: [null, 165, 270], toppings: true, desc: 'Authentic Nutella · Nutella-filled crust · Neapolitan-style dough · Powdered sugar' },
     { id: 'sodas', cat: 'drinks', name: 'Sodas', ar: 'مشروبات غازية', price: 40, variants: ['Pepsi', 'Pepsi Diet', '7Up', 'Coca-Cola', 'Coca-Cola Zero', 'Sprite'], desc: '330ml can' },
     { id: 'schweppes', cat: 'drinks', name: 'Schweppes', ar: 'شويبس', price: 45, variants: ['Pomegranate', 'Tangerine'], desc: 'Sparkling · can' },
@@ -262,7 +262,8 @@
     lsSet('mg-pos-orders', {}); return Promise.resolve();
   }
   /* ------------------------------------------------------------------ dough stock (menu/dough: { Mini, Medium, Regular }) */
-  var DOUGH_SIZES = ['Mini', 'Medium', 'Regular'], DOUGH_LOW = 5;
+  // Mini size is no longer sold, so there is no Mini dough to track (past Mini orders still show in reports).
+  var DOUGH_SIZES = ['Medium', 'Regular'], DOUGH_LOW = 5;
   function doughLeft(size) { return Store.dough && Store.dough[size] != null ? Number(Store.dough[size]) : null; }
   // Pizzas in an order by dough size (voided lines and drinks don't use dough).
   function doughOf(o) { var u = {}; (o.lines || []).forEach(function (l) { if (l.state === 'void' || !isPizza(l) || DOUGH_SIZES.indexOf(l.size) < 0) return; u[l.size] = (u[l.size] || 0) + l.qty; }); return u; }
@@ -718,6 +719,7 @@
       if (!it.drink) it[l.size] = (it[l.size] || 0) + l.qty; it.qty += l.qty; it.rev += l.unit * l.qty;
     }); });
     var pizzaRows = MENU.filter(function (m) { return items[m.id] && !items[m.id].drink; }).map(function (m) { var it = items[m.id]; return it; }).sort(function (a, b) { return b.qty - a.qty; });
+    var anyMini = pizzaRows.some(function (r) { return r.Mini > 0; }); // Mini no longer sold; column only shows for months that had Mini orders
     var drinkRows = MENU.filter(function (m) { return items[m.id] && items[m.id].drink; }).map(function (m) { return items[m.id]; }).sort(function (a, b) { return b.qty - a.qty; });
     var sum = function (arr, k) { return arr.reduce(function (a, x) { return a + x[k]; }, 0); };
     var pay = {}; s.paid.forEach(function (o) { var m = (o.payment && o.payment.method) || 'cash'; pay[m] = pay[m] || { n: 0, v: 0 }; pay[m].n++; pay[m].v += orderTotal(o); });
@@ -729,8 +731,8 @@
       h('div', { className: 'meta', style: { color: 'var(--ink-muted)', marginTop: '-12px' } }, 'Land partner share (' + Math.round(PARTNER_SHARE * 100) + '% of paid revenue): ' + egp(Math.round(s.revenue * PARTNER_SHARE))),
       h(DayChart, { ym: ym, paid: s.paid }),
       h('div', { className: 'two-col' },
-        h(Breakdown, { title: 'Pizzas', note: 'by size, all non-void orders', cols: ['Pizza', 'Mini', 'Small', 'Reg', 'Total', 'EGP'],
-          rows: pizzaRows.map(function (r) { return { cells: [r.name, r.Mini || '–', r.Medium || '–', r.Regular || '–', r.qty, fmt(r.rev)] }; }).concat(pizzaRows.length ? [{ total: true, cells: ['Total', sum(pizzaRows, 'Mini'), sum(pizzaRows, 'Medium'), sum(pizzaRows, 'Regular'), sum(pizzaRows, 'qty'), fmt(sum(pizzaRows, 'rev'))] }] : []) }),
+        h(Breakdown, { title: 'Pizzas', note: 'by size, all non-void orders', cols: anyMini ? ['Pizza', 'Mini', 'Small', 'Reg', 'Total', 'EGP'] : ['Pizza', 'Small', 'Reg', 'Total', 'EGP'],
+          rows: pizzaRows.map(function (r) { return { cells: [r.name].concat(anyMini ? [r.Mini || '–'] : [], [r.Medium || '–', r.Regular || '–', r.qty, fmt(r.rev)]) }; }).concat(pizzaRows.length ? [{ total: true, cells: ['Total'].concat(anyMini ? [sum(pizzaRows, 'Mini')] : [], [sum(pizzaRows, 'Medium'), sum(pizzaRows, 'Regular'), sum(pizzaRows, 'qty'), fmt(sum(pizzaRows, 'rev'))]) }] : []) }),
         h('div', { className: 'ps-col', style: { gap: '24px' } },
           h(Breakdown, { title: 'Money in', note: 'paid orders', cols: ['Method', 'Orders', 'EGP'],
             rows: ['cash', 'card', 'instapay'].filter(function (m) { return pay[m]; }).map(function (m) { return { cells: [PAY_LABEL[m], pay[m].n, fmt(pay[m].v)] }; }).concat(s.paid.length ? [{ total: true, cells: ['Total', s.paid.length, fmt(s.revenue)] }] : []) }),
