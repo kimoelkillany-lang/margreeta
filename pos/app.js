@@ -764,7 +764,7 @@
     return '﻿' + rows.map(function (r) { return r.map(esc).join(','); }).join('\r\n');
   }
   function Orders(props) {
-    var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null), settle = useState(false), loyal = useState(false), moveDay = useState(false);
+    var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null), settle = useState(false), loyal = useState(false), moveDay = useState(false), voidAsk = useState(null);
     var range = useState(lsGet('mg-pos-range', 'today'));
     var now = new Date(), ym = useState([now.getFullYear(), now.getMonth()]);
     useEffect(function () { if (range[0] === 'month') ensureMonth(ym[0]); }, [range[0], ym[0][0], ym[0][1]]);
@@ -822,7 +822,15 @@
             h('div', { className: 'o-actions' },
               !o.paid && o.status !== 'void' ? h(M.Button, { onClick: function () { props.openInCounter(o); } }, 'Open in counter') : null,
               !o.paid && o.status !== 'void' ? h(M.Button, { variant: 'primary', onClick: function () { paying[1](o); } }, 'Take payment') : null,
-              o.status !== 'void' && !o.paid ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { var n = clone(o); n.status = 'void'; saveOrder(n); toast(orderName(o) + ' voided'); } }, 'Void order') : null)) : null);
+              o.status !== 'void' && !o.paid ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { var n = clone(o); n.status = 'void'; saveOrder(n); toast(orderName(o) + ' voided'); } }, 'Void order') : null,
+              // Paid orders: void with a confirmation (the money must be given back). Dough is not put back.
+              o.status !== 'void' && o.paid && voidAsk[0] !== o.id ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { voidAsk[1](o.id); } }, 'Void paid order') : null),
+            o.status !== 'void' && o.paid && voidAsk[0] === o.id ? h('div', { className: 'void-confirm', role: 'alert' },
+              h('span', { className: 'body' }, 'Void ' + orderName(o) + '\u2019s order of ' + egp(orderTotal(o)) + '? ' + (o.charity ? 'It was a charity order.' : 'Give the ' + egp(orderTotal(o)) + ' back to the customer (' + (PAY_LABEL[(o.payment && o.payment.method) || 'cash'] || 'Paid') + ').') + ' It will be removed from sales and reports.'),
+              h('div', { className: 'o-actions' },
+                h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { var n = clone(o); n.status = 'void'; n.voidedAt = Date.now(); n.refund = { amount: orderTotal(o), method: (o.payment && o.payment.method) || 'cash' }; saveOrder(n); voidAsk[1](null); toast(orderName(o) + ' voided \u00b7 refund ' + egp(orderTotal(o))); } }, 'Yes, void it'),
+                h(M.Button, { variant: 'quiet', onClick: function () { voidAsk[1](null); } }, 'Keep it'))) : null,
+            o.status === 'void' && o.refund ? h('div', { className: 'meta', style: { color: 'var(--red-ink)' } }, 'Voided after payment \u00b7 refunded ' + egp(o.refund.amount) + ' (' + (PAY_LABEL[o.refund.method] || o.refund.method) + ')') : null) : null);
       }) : h('div', { className: 'empty' }, h('div', { className: 'note', style: { color: 'var(--brand-red)' } }, 'no orders here yet'), h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, range[0] === 'today' ? 'Ring one up on the Counter and send it to the kitchen.' : 'Nothing was rung up in ' + MONTHS[ym[0][1]] + '.'))),
       h('div', { className: 'danger-zone' }, confirm[0] ?
         h(React.Fragment, null, h('span', { className: 'body' }, 'Delete all ' + list.length + ' orders, from every month and every screen? This can\'t be undone.'), h(M.Button, { variant: 'danger', onClick: function () { deleteAll(); confirm[1](false); toast('All test orders cleared'); } }, 'Delete all'), h(M.Button, { variant: 'quiet', onClick: function () { confirm[1](false); } }, 'Keep them')) :
