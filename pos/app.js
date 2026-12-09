@@ -14,6 +14,11 @@
   // stop them changing anything (see firebase/firestore.rules: they may only READ the sales collection).
   var PARTNER_EMAILS = ['partner@margreeta.com'];
   var PARTNER_SHARE = 0.10; // 10% of paid sales (after discounts; unpaid, voided and charity orders not included)
+  // Counter-only logins (e.g. the truck tablet): can take orders and payments, but cannot void orders,
+  // see totals/reports, or use the Orders tools. Firebase rules enforce the important parts (no void, no delete, no moving days).
+  var CASHIER_EMAILS = ['truck@margreeta.com'];
+  function isCashierEmail(e) { return CASHIER_EMAILS.indexOf(String(e || '').toLowerCase()) >= 0; }
+  var ROLE = { cashier: false };
   function isPartnerEmail(e) { return PARTNER_EMAILS.indexOf(String(e || '').toLowerCase()) >= 0; }
 
   /* ------------------------------------------------------------------ firebase (config comes from firebase-config.js) */
@@ -615,7 +620,7 @@
           sel0.state === 'new' ? h(M.Button, { onClick: function () { sheet[1]({ item: BY_ID[sel0.itemId], line: sel0 }); } }, 'Edit') : null,
           sel0.state === 'new' || sel0.state === 'held' ? h(M.Button, { variant: 'quiet', icon: 'pause', onClick: function () { changeSel(function (l) { l.state = l.state === 'held' ? 'new' : 'held'; return l; }); } }, sel0.state === 'held' ? 'Release' : 'Hold') : null,
           sel0.state === 'new' ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { set({ lines: draft.lines.filter(function (l) { return l.key !== sel[0]; }) }); sel[1](null); } }, 'Remove') :
-            sel0.state !== 'void' ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { changeSel(function (l) { l.state = 'void'; return l; }); sel[1](null); toast(sel0.name + ' voided'); } }, 'Void') : null) : null,
+            sel0.state !== 'void' && !ROLE.cashier ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { changeSel(function (l) { l.state = 'void'; return l; }); sel[1](null); toast(sel0.name + ' voided'); } }, 'Void') : null) : null,
         h('div', { className: 'rail-foot' },
           h(M.OrderTotals, { subtotal: grossTotal(draft), discount: draft.discount || 0, discountLabel: discountLabel(draft), total: total }),
           err[0] ? h('div', { className: 'meta', role: 'alert', style: { color: 'var(--red-ink)' } }, err[0]) : null,
@@ -765,7 +770,7 @@
   }
   function Orders(props) {
     var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null), settle = useState(false), loyal = useState(false), moveDay = useState(false), voidAsk = useState(null);
-    var range = useState(lsGet('mg-pos-range', 'today'));
+    var range = useState(ROLE.cashier ? 'today' : lsGet('mg-pos-range', 'today'));
     var now = new Date(), ym = useState([now.getFullYear(), now.getMonth()]);
     useEffect(function () { if (range[0] === 'month') ensureMonth(ym[0]); }, [range[0], ym[0][0], ym[0][1]]);
     var list = Object.keys(S.orders).map(function (k) { return S.orders[k]; }).sort(function (a, b) { return b.createdAt - a.createdAt; });
@@ -789,6 +794,7 @@
     }
     function st(o) { return o.status === 'void' ? ['void', 'Void'] : o.status === 'kitchen' ? ['firing', 'In kitchen'] : o.status === 'ready' ? ['ready', 'Ready'] : o.status === 'done' ? ['paid', 'Done'] : ['neutral', 'Open']; }
     return h('div', { className: 'orders' },
+      ROLE.cashier ? h('div', { className: 'range-row' }, h('span', { className: 'title ps-up month-name' }, 'Today\u2019s orders \u00b7 ' + now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))) :
       h('div', { className: 'range-row' },
         h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Period' }, [['today', 'Today'], ['month', 'Month']].map(function (r) {
           return h('button', { key: r[0], role: 'radio', 'aria-checked': range[0] === r[0] ? 'true' : 'false', className: 'ps-size ps-press range-btn', onClick: function () { setRange(r[0]); } }, h('span', { className: 'price' }, r[1]));
@@ -798,7 +804,7 @@
           h('span', { className: 'title ps-up month-name' }, MONTHS[ym[0][1]] + ' ' + ym[0][0]),
           h('button', { className: 'ps-key ps-press mini', onClick: function () { shift(1); }, disabled: isCurrent, 'aria-label': 'Next month' }, '›')) :
           h('span', { className: 'title ps-up month-name' }, now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
-      range[0] === 'today' ? h(StatTiles, { tiles: [['Orders today', t.orders.length], ['Paid today', egp(t.revenue)], ['Pizzas today', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] }) :
+      ROLE.cashier ? null : range[0] === 'today' ? h(StatTiles, { tiles: [['Orders today', t.orders.length], ['Paid today', egp(t.revenue)], ['Pizzas today', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] }) :
         h(MonthReport, { ym: ym[0], list: scoped, exportCsv: exportCsv, focus: function (id) { filt[1]('all'); open[1](id); setTimeout(function () { var el = document.getElementById('o-' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); } }),
       h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, range[0] === 'today' ? 'Today\'s orders' : 'All ' + MONTHS[ym[0][1]] + ' orders'),
         h('div', { className: 'filters', role: 'radiogroup', 'aria-label': 'Filter orders' }, [['all', 'All'], ['active', 'Active'], ['unpaid', 'Unpaid'], ['done', 'Done']].map(function (f) {
@@ -822,9 +828,9 @@
             h('div', { className: 'o-actions' },
               !o.paid && o.status !== 'void' ? h(M.Button, { onClick: function () { props.openInCounter(o); } }, 'Open in counter') : null,
               !o.paid && o.status !== 'void' ? h(M.Button, { variant: 'primary', onClick: function () { paying[1](o); } }, 'Take payment') : null,
-              o.status !== 'void' && !o.paid ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { var n = clone(o); n.status = 'void'; saveOrder(n); toast(orderName(o) + ' voided'); } }, 'Void order') : null,
+              o.status !== 'void' && !o.paid && !ROLE.cashier ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { var n = clone(o); n.status = 'void'; saveOrder(n); toast(orderName(o) + ' voided'); } }, 'Void order') : null,
               // Paid orders: void with a confirmation (the money must be given back). Dough is not put back.
-              o.status !== 'void' && o.paid && voidAsk[0] !== o.id ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { voidAsk[1](o.id); } }, 'Void paid order') : null),
+              o.status !== 'void' && o.paid && voidAsk[0] !== o.id && !ROLE.cashier ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { voidAsk[1](o.id); } }, 'Void paid order') : null),
             o.status !== 'void' && o.paid && voidAsk[0] === o.id ? h('div', { className: 'void-confirm', role: 'alert' },
               h('span', { className: 'body' }, 'Void ' + orderName(o) + '\u2019s order of ' + egp(orderTotal(o)) + '? ' + (o.charity ? 'It was a charity order.' : 'Give the ' + egp(orderTotal(o)) + ' back to the customer (' + (PAY_LABEL[(o.payment && o.payment.method) || 'cash'] || 'Paid') + ').') + ' It will be removed from sales and reports.'),
               h('div', { className: 'o-actions' },
@@ -832,7 +838,7 @@
                 h(M.Button, { variant: 'quiet', onClick: function () { voidAsk[1](null); } }, 'Keep it'))) : null,
             o.status === 'void' && o.refund ? h('div', { className: 'meta', style: { color: 'var(--red-ink)' } }, 'Voided after payment \u00b7 refunded ' + egp(o.refund.amount) + ' (' + (PAY_LABEL[o.refund.method] || o.refund.method) + ')') : null) : null);
       }) : h('div', { className: 'empty' }, h('div', { className: 'note', style: { color: 'var(--brand-red)' } }, 'no orders here yet'), h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, range[0] === 'today' ? 'Ring one up on the Counter and send it to the kitchen.' : 'Nothing was rung up in ' + MONTHS[ym[0][1]] + '.'))),
-      h('div', { className: 'danger-zone' }, confirm[0] ?
+      ROLE.cashier ? null : h('div', { className: 'danger-zone' }, confirm[0] ?
         h(React.Fragment, null, h('span', { className: 'body' }, 'Delete all ' + list.length + ' orders, from every month and every screen? This can\'t be undone.'), h(M.Button, { variant: 'danger', onClick: function () { deleteAll(); confirm[1](false); toast('All test orders cleared'); } }, 'Delete all'), h(M.Button, { variant: 'quiet', onClick: function () { confirm[1](false); } }, 'Keep them')) :
         h('button', { className: 'link', onClick: function () { loyal[1](true); } }, '🎁 Free pizzas (loyalty)'),
         h('button', { className: 'link', onClick: function () { moveDay[1](true); } }, 'Move orders to another day…'),
@@ -1190,6 +1196,7 @@
     if (st[0] === 'checking') return h(Shell);
     if (st[0] === 'out') return h(Login, { message: msg[0] });
     if (st[0] === 'partner') return h(PartnerView, { user: user[0], onSignOut: function () { msg[1](''); FB.auth.signOut(); } });
+    ROLE.cashier = isCashierEmail(user[0]);
     return h(App, { user: user[0], onSignOut: function () { msg[1](''); FB.auth.signOut(); } });
   }
 
