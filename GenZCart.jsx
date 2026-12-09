@@ -1,6 +1,6 @@
 const WHATSAPP_NUMBER = '201055788000';
 const INSTAPAY_NUMBER = '01005770677';
-const PICKUP_LOCATION = 'E1-4B Mountain View Chillout Park';
+const PICKUP_LOCATION = 'Grand Heights Clubhouse Truck';
 const PROMO_CODES = [
   { code: 'LOYAL20', pct: 0.2 },
   { code: 'LOYAL10', pct: 0.1 },
