@@ -12,6 +12,23 @@ service cloud.firestore {
         && request.auth.token.email in ['staff@margreeta.com'];
     }
 
+    // Truck / counter tablet login: can take orders and payments, but cannot void, delete or move orders.
+    // Add or change its email here and in pos/app.js (CASHIER_EMAILS), then Publish.
+    function isCashier() {
+      return request.auth != null
+        && request.auth.token.email in ['truck@margreeta.com'];
+    }
+
+    // What a cashier may change on an existing order: not void it, not un-pay it, not move its date,
+    // and not touch an order that is already void.
+    function cashierUpdateOk() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return before.status != 'void' && after.status != 'void'
+        && after.createdAt == before.createdAt
+        && (before.paid == false || after.paid == true);
+    }
+
     // Land partner: may only READ the sales copies (amounts and items, no customer details). Cannot change anything.
     // Add or change the partner's login email here and in pos/app.js (PARTNER_EMAILS), then Publish.
     function isPartner() {
@@ -48,19 +65,22 @@ service cloud.firestore {
 
     // One document per order.
     match /orders/{orderId} {
-      allow read, update, delete: if isStaff();
-      allow create: if isStaff() || isWebsiteOrder(orderId);
+      allow read: if isStaff() || isCashier();
+      allow update: if isStaff() || (isCashier() && cashierUpdateOk());
+      allow delete: if isStaff();
+      allow create: if isStaff() || (isCashier() && request.resource.data.status != 'void') || isWebsiteOrder(orderId);
     }
 
     // sales/{orderId}: a copy of each order without personal details, for the partner's Sales view.
     match /sales/{orderId} {
       allow read: if isStaff() || isPartner();
-      allow write: if isStaff();
+      allow create, update: if isStaff() || isCashier();
+      allow delete: if isStaff();
     }
 
     // menu/state holds the sold-out list.
     match /menu/{docId} {
-      allow read, write: if isStaff();
+      allow read, write: if isStaff() || isCashier();
     }
 
     // Anything else is closed. Nobody can read or write it from the app or the website.

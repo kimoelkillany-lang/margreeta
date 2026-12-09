@@ -61,6 +61,13 @@ He sees month by month: paid sales, his 10%, sales per day and every order's cod
 and can download it as a spreadsheet. He never sees customer names, phones, addresses or notes, and cannot change anything.
 To use a different email for him, change it in `firebase/firestore.rules` (isPartner) and in `pos/app.js` (PARTNER_EMAILS).
 
+## Truck / counter tablet login (no voids, no numbers)
+1. Firebase console → Authentication → Users → Add user → `truck@margreeta.com` + a password for the staff.
+2. Firestore → Rules → paste the whole `firebase/firestore.rules` again → Publish.
+3. On the truck tablet: sign out, then sign in with truck@margreeta.com.
+That login can take orders and payments (incl. discounts, pay later, charity), use the kitchen screen and dough stock,
+but cannot void orders, see totals or reports, or use the Orders tools. Keep staff@margreeta.com (the owner login) private.
+
 ## Notes
 - Orders are stored in `orders/{id}` and the sold-out list in `menu/state`, with the same fields as before.
   The one difference: Firestore can't store a list inside a list, so a line's `extras` are saved as
