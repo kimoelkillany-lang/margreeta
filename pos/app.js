@@ -168,14 +168,21 @@
   /* ------------------------------------------------------------------ store: shared db when available, this browser otherwise */
   /* Firestore can't store arrays inside arrays, so a line's extras ([[name, price]] in the app)
      are stored as [{name, price}] in the database and turned back into pairs when read. */
-  function toDb(o) { o = clone(o); (o.lines || []).forEach(function (l) { l.extras = (l.extras || []).map(function (e) { return Array.isArray(e) ? { name: e[0], price: e[1] } : e; }); }); return o; }
+  function toDb(o) {
+    o = clone(o); (o.lines || []).forEach(function (l) { l.extras = (l.extras || []).map(function (e) { return Array.isArray(e) ? { name: e[0], price: e[1] } : e; }); });
+    // A website order is shown with Firebase's receive time (see fromDb), but it is saved back exactly as it was stored:
+    // the original createdAt unless the owner moved the order to another day (the truck login may not change an order's date) and receivedAt as a Firebase time.
+    if (o.sentAt != null && o.createdAt === o.shownAt && o.receivedAt === o.shownAt) { o.createdAt = o.sentAt; if (window.firebase && firebase.firestore) o.receivedAt = firebase.firestore.Timestamp.fromMillis(o.receivedAt); }
+    delete o.sentAt; delete o.shownAt;
+    return o;
+  }
   function fromDb(o) {
     (o.lines || []).forEach(function (l) { l.extras = (l.extras || []).map(function (e) { return Array.isArray(e) ? e : [e.name, e.price]; }); });
     // Website orders carry Firebase's own receive time. Use it instead of the customer's phone clock, which may be off.
     if (o.receivedAt && typeof o.receivedAt.toMillis === 'function') {
       var r = o.receivedAt.toMillis(), sent = o.createdAt;
       o.receivedAt = r;
-      if (o.channel === 'website') { o.createdAt = r; if (o.firedAt === sent) o.firedAt = r; (o.lines || []).forEach(function (l) { if (l.firedAt === sent) l.firedAt = r; }); }
+      if (o.channel === 'website') { o.sentAt = sent; o.shownAt = r; o.createdAt = r; if (o.firedAt === sent) o.firedAt = r; (o.lines || []).forEach(function (l) { if (l.firedAt === sent) l.firedAt = r; }); }
     }
     return o;
   }
