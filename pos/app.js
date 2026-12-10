@@ -786,6 +786,9 @@
     var scoped = range[0] === 'today' ? list.filter(function (o) { return isToday(o.createdAt); }) : list.filter(function (o) { return inMonth(o.createdAt, ym[0]); });
     var shown = scoped.filter(function (o) { return filt[0] === 'all' || (filt[0] === 'unpaid' ? !o.paid && o.status !== 'void' : filt[0] === 'active' ? (o.status === 'kitchen' || o.status === 'ready' || o.status === 'open') : o.status === 'done'); });
     var t = summarize(scoped);
+    // Today's money split by how it was paid (owner only), plus what is still waiting to be paid.
+    function byMethod(m) { var l = t.paid.filter(function (o) { return ((o.payment && o.payment.method) || 'cash') === m; }); return [egp(l.reduce(function (a, o) { return a + orderTotal(o); }, 0)), l.length + (l.length === 1 ? ' order' : ' orders')]; }
+    var waiting = t.orders.filter(function (o) { return live(o) && !o.paid && !o.charity; });
     function setRange(r) { range[1](r); lsSet('mg-pos-range', r); }
     function shift(n) { var y = ym[0][0], m = ym[0][1] + n; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } ym[1]([y, m]); }
     var isCurrent = ym[0][0] === now.getFullYear() && ym[0][1] === now.getMonth();
@@ -813,7 +816,9 @@
           h('span', { className: 'title ps-up month-name' }, MONTHS[ym[0][1]] + ' ' + ym[0][0]),
           h('button', { className: 'ps-key ps-press mini', onClick: function () { shift(1); }, disabled: isCurrent, 'aria-label': 'Next month' }, '›')) :
           h('span', { className: 'title ps-up month-name' }, now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
-      ROLE.cashier ? null : range[0] === 'today' ? h(StatTiles, { tiles: [['Orders today', t.orders.length], ['Paid today', egp(t.revenue)], ['Pizzas today', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] }) :
+      ROLE.cashier ? null : range[0] === 'today' ? h('div', { className: 'ps-col', style: { gap: 'var(--space-4)' } },
+        h(StatTiles, { tiles: [['Orders today', t.orders.length], ['Paid today', egp(t.revenue)], ['Pizzas today', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] }),
+        h(StatTiles, { tiles: [['Cash today'].concat(byMethod('cash')), ['InstaPay today'].concat(byMethod('instapay')), ['Card today'].concat(byMethod('card')), ['Not paid yet', egp(waiting.reduce(function (a, o) { return a + orderTotal(o); }, 0)), waiting.length + (waiting.length === 1 ? ' order' : ' orders')]] })) :
         h(MonthReport, { ym: ym[0], list: scoped, exportCsv: exportCsv, focus: function (id) { filt[1]('all'); open[1](id); setTimeout(function () { var el = document.getElementById('o-' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); } }),
       h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, range[0] === 'today' ? 'Today\'s orders' : 'All ' + MONTHS[ym[0][1]] + ' orders'),
         h('div', { className: 'filters', role: 'radiogroup', 'aria-label': 'Filter orders' }, [['all', 'All'], ['active', 'Active'], ['unpaid', 'Unpaid'], ['done', 'Done']].map(function (f) {
