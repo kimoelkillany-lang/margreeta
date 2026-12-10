@@ -297,11 +297,15 @@
     if (Store.db) { var patch = { updatedAt: Date.now() }; patch[size] = n; Store.db.doc('menu/dough').set(patch, { merge: true }).catch(function () { toast('Could not update the dough stock.'); }); }
     else lsSet('mg-pos-dough', d);
   }
-  // Called when payment is taken: subtracts the order's dough once (the order remembers it in doughUsed).
+  // Called when the kitchen bumps an order (pizza made) and when payment is taken, whichever comes first.
+  // The order remembers what it already used (doughUsed), so dough is never taken twice; pizzas added later are taken then.
   function takeDough(o) {
-    if (o.doughUsed || !Store.dough) return o;
-    var u = doughOf(o), neg = {}; Object.keys(u).forEach(function (k) { neg[k] = -u[k]; });
-    o.doughUsed = u; changeDough(neg); return o;
+    if (!Store.dough) return o;
+    var u = doughOf(o), used = o.doughUsed || {}, neg = {}, more = false;
+    Object.keys(u).forEach(function (k) { var extra = u[k] - (Number(used[k]) || 0); if (extra > 0) { neg[k] = -extra; more = true; } });
+    if (!more) return o;
+    var now = Object.assign({}, used); Object.keys(neg).forEach(function (k) { now[k] = (Number(now[k]) || 0) - neg[k]; });
+    o.doughUsed = now; changeDough(neg); return o;
   }
 
   function setSoldOut(id, on) {
@@ -657,8 +661,8 @@
       var newish = !isReady && since < 60;
       return h('div', { key: o.id, className: 'ticket-wrap' },
         h(M.KitchenTicket, { number: orderName(o), source: (String(o.customer || '').trim() ? o.id + ' · ' : '') + channelText(o), minutes: Math.floor(since / 60), seconds: Math.floor(since % 60), status: isReady ? 'ready' : newish ? 'new' : 'firing', items: items,
-          onBump: function () { var n = clone(o); if (isReady) { n.status = 'kitchen'; delete n.readyAt; } else { n.status = 'ready'; n.readyAt = Date.now(); } saveOrder(n); } }),
-        isReady ? h(M.Button, { variant: 'primary', block: true, onClick: function () { var n = clone(o); n.status = 'done'; n.doneAt = Date.now(); saveOrder(n); toast(orderName(o) + (o.channel === 'delivery' ? ' out for delivery' : ' handed over')); } }, o.channel === 'delivery' ? 'Out for delivery' : 'Picked up') : null,
+          onBump: function () { var n = clone(o); if (isReady) { n.status = 'kitchen'; delete n.readyAt; } else { n.status = 'ready'; n.readyAt = Date.now(); takeDough(n); } saveOrder(n); } }),
+        isReady ? h(M.Button, { variant: 'primary', block: true, onClick: function () { var n = clone(o); n.status = 'done'; n.doneAt = Date.now(); takeDough(n); saveOrder(n); toast(orderName(o) + (o.channel === 'delivery' ? ' out for delivery' : ' handed over')); } }, o.channel === 'delivery' ? 'Out for delivery' : 'Picked up') : null,
         o.charity ? h('div', { className: 'unpaid sticker' }, 'CHARITY') : !o.paid ? h('div', { className: 'unpaid sticker' }, o.payLater ? 'PAY LATER' : 'NOT PAID YET') : null);
     }
     return h('div', { className: 'kitchen' },
