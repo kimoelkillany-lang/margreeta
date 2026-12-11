@@ -223,6 +223,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .dough-out .sticker, .dough-out .meta { color: var(--on-brand-red); }
 .dough-sheet { width: min(440px, 100%); }
 .dough-sheet .ps-keypad { width: 100%; }
+.waste-kinds { display: flex; flex-direction: column; width: 100%; }
+.waste-kinds .ps-size { width: 100%; min-height: 0; height: auto; padding: 12px 16px; display: flex; align-items: center; justify-content: center; }
+.waste-kinds .ps-size .price { font-size: 20px; line-height: 1.1; }
+.dough-sheet { max-height: calc(100vh - 24px); overflow-y: auto; }
+.dough-sheet .ps-keypad-grid .ps-key { min-height: 48px; }
+.dough-sheet .ps-keypad-grid { gap: 8px; }
 .dough-actions .ps-btn { flex: 1; min-width: 180px; }
 .dough-alarm { width: min(560px, 100%); }
 .dough-alarm .ps-ribbon { background: var(--brand-red); color: var(--on-brand-red); border-color: var(--edge); }
