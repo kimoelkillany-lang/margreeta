@@ -57,7 +57,8 @@
     { id: 'cheese-lovers', cat: 'america', name: 'Cheese Lovers', ar: 'عشاق الجبنة', prices: [null, 215, 350], extra: ['Extra blue cheese', 35], desc: 'Tomato sauce · Mozzarella · Parmesan · Blue cheese' },
     { id: 'pastrami', cat: 'egypt', name: 'Pastrami', ar: 'باسترامي', prices: [null, 225, 365], extra: ['Extra pastrami', 40], tags: ['chefs'], desc: 'Tomato sauce · Buffalo mozzarella · Premium pastrami · Fresh parsley · Extra virgin olive oil' },
     { id: 'nutella-star', cat: 'nutella', name: 'Nutella Star', ar: 'نجمة نوتيلا', prices: [null, 165, 270], toppings: true, desc: 'Authentic Nutella · Nutella-filled crust · Neapolitan-style dough · Powdered sugar' },
-    { id: 'sodas', cat: 'drinks', name: 'Sodas', ar: 'مشروبات غازية', price: 40, variants: ['Pepsi', 'Pepsi Diet', '7Up', 'Coca-Cola', 'Coca-Cola Zero', 'Sprite'], desc: '330ml can' },
+    // Sodas: no longer sold (hidden), kept so past orders still show their name and count as drinks.
+    { id: 'sodas', cat: 'drinks', name: 'Sodas', hidden: true, ar: 'مشروبات غازية', price: 40, variants: ['Pepsi', 'Pepsi Diet', '7Up', 'Coca-Cola', 'Coca-Cola Zero', 'Sprite'], desc: '330ml can' },
     { id: 'schweppes', cat: 'drinks', name: 'Schweppes', ar: 'شويبس', price: 45, variants: ['Pomegranate', 'Tangerine'], desc: 'Sparkling · can' },
     { id: 'fayrouz', cat: 'drinks', name: 'Fayrouz', ar: 'فيروز', price: 45, variants: ['Pineapple', 'Apple', 'Pear'], desc: 'Malt drink · 330ml' },
     { id: 'water', cat: 'drinks', name: 'Water', ar: 'مياه معدنية', price: 25, variants: ['Still'], desc: 'Mineral · 600ml' }
@@ -286,10 +287,20 @@
   function dayKey(ts) { var d = new Date(ts == null ? Date.now() : ts); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   function wastedOn(key, size) { var d = (Store.doughWaste || {})[key]; return d && d[size] ? Number(d[size]) : 0; }
   function wastedInMonth(ym, size) { var pre = ym[0] + '-' + String(ym[1] + 1).padStart(2, '0') + '-'; return Object.keys(Store.doughWaste || {}).filter(function (k) { return k.indexOf(pre) === 0; }).reduce(function (a, k) { return a + wastedOn(k, size); }, 0); }
-  function wasteDough(size, n) {
+  // What was thrown away: the ball alone, with sauce, or with sauce and toppings. Saved per day as kinds: { 'Medium-sauce': n, ... }.
+  var WASTE_KINDS = [['dough', 'Dough only'], ['sauce', 'Dough + sauce'], ['topped', 'Dough + sauce + topping']];
+  function wastedKindInMonth(ym, kind) {
+    var pre = ym[0] + '-' + String(ym[1] + 1).padStart(2, '0') + '-';
+    return Object.keys(Store.doughWaste || {}).filter(function (k) { return k.indexOf(pre) === 0; }).reduce(function (a, k) {
+      var kinds = (Store.doughWaste[k] || {}).kinds || {}; return a + DOUGH_SIZES.reduce(function (b, size) { return b + (Number(kinds[size + '-' + kind]) || 0); }, 0);
+    }, 0);
+  }
+  function wasteDough(size, n, kind) {
     var a = {}; a[size] = -n; changeDough(a);
-    var key = dayKey(), w = Object.assign({}, Store.doughWaste); w[key] = Object.assign({}, w[key]); w[key][size] = Number(w[key][size] || 0) + n; Store.doughWaste = w; emit();
-    if (Store.db) { var patch = {}; patch[key] = {}; patch[key][size] = firebase.firestore.FieldValue.increment(n); Store.db.doc('menu/dough-waste').set(patch, { merge: true }).catch(function () { toast('Could not save the wasted dough.'); }); }
+    var key = dayKey(), w = Object.assign({}, Store.doughWaste); w[key] = Object.assign({}, w[key]); w[key][size] = Number(w[key][size] || 0) + n;
+    if (kind) { w[key].kinds = Object.assign({}, w[key].kinds); w[key].kinds[size + '-' + kind] = Number(w[key].kinds[size + '-' + kind] || 0) + n; }
+    Store.doughWaste = w; emit();
+    if (Store.db) { var patch = {}; patch[key] = {}; patch[key][size] = firebase.firestore.FieldValue.increment(n); if (kind) { patch[key].kinds = {}; patch[key].kinds[size + '-' + kind] = firebase.firestore.FieldValue.increment(n); } Store.db.doc('menu/dough-waste').set(patch, { merge: true }).catch(function () { toast('Could not save the wasted dough.'); }); }
     else lsSet('mg-pos-dough-waste', w);
   }
   function setDough(size, n) {
@@ -470,7 +481,7 @@
       h('path', { d: 'M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9M6.7 7v4.5M9.3 7v4.5' }));
   }
   function WasteSheet(props) {
-    var v = useState('1'), n = Number(v[0] || 0), now = doughLeft(props.size), today = wastedOn(dayKey(), props.size);
+    var v = useState('1'), kind = useState(null), n = Number(v[0] || 0), now = doughLeft(props.size), today = wastedOn(dayKey(), props.size);
     useEffect(function () { var f = function (e) { if (e.key === 'Escape') props.onClose(); }; window.addEventListener('keydown', f); return function () { window.removeEventListener('keydown', f); }; }, []);
     return h('div', { className: 'scrim', onClick: function (e) { if (e.target === e.currentTarget) props.onClose(); } },
       h('div', { className: 'sheet ps-card dough-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Wasted ' + sizeName(props.size) + ' dough' },
@@ -478,10 +489,15 @@
           h('div', { className: 'ps-col', style: { gap: '2px' } }, h('h2', { className: 'title ps-up', style: { margin: 0 } }, 'Wasted ' + sizeName(props.size) + ' dough'),
             h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'In stock now: ' + (now == null ? 'not set yet' : now) + ' · wasted today: ' + today)),
           h('button', { className: 'close ps-press', onClick: props.onClose, 'aria-label': 'Close' }, h(M.Icon, { name: 'x', large: true }))),
+        h('div', { className: 'sheet-sec' },
+          h('span', { className: 'sticker sec-label' }, 'What was wasted?'),
+          h('div', { className: 'ps-sizes waste-kinds', role: 'radiogroup', 'aria-label': 'What was wasted' }, WASTE_KINDS.map(function (k) {
+            return h('button', { key: k[0], role: 'radio', 'aria-checked': kind[0] === k[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { kind[1](k[0]); } }, h('span', { className: 'price' }, k[1]));
+          }))),
         h('div', { className: 'sheet-sec' }, h(M.Keypad, { mode: 'qty', value: v[0], onChange: v[1], label: 'Balls thrown away' })),
         h('div', { className: 'sheet-foot dough-actions' },
-          h(M.Button, { variant: 'danger', size: 'lg', disabled: !n, onClick: function () { wasteDough(props.size, n); toast(n + ' ' + sizeName(props.size) + ' dough marked as wasted'); props.onClose(); } },
-            'Waste ' + (n || '') + (now != null && n ? ' · stock ' + now + ' → ' + (now - n) : '')))));
+          h(M.Button, { variant: 'danger', size: 'lg', disabled: !n || !kind[0], onClick: function () { wasteDough(props.size, n, kind[0]); toast(n + ' ' + sizeName(props.size) + ' wasted (' + WASTE_KINDS.filter(function (k) { return k[0] === kind[0]; })[0][1].toLowerCase() + ')'); props.onClose(); } },
+            !kind[0] ? 'Pick what was wasted' : 'Waste ' + (n || '') + (now != null && n ? ' · stock ' + now + ' → ' + (now - n) : '')))));
   }
   function DoughSheet(props) {
     var v = useState(''), n = Number(v[0] || 0), now = doughLeft(props.size);
@@ -751,6 +767,8 @@
             rows: CHANNELS.filter(function (c) { return chan[c[0]]; }).map(function (c) { return { cells: [c[1], chan[c[0]].n, fmt(chan[c[0]].v)] }; }) }),
           DOUGH_SIZES.some(function (k) { return wastedInMonth(ym, k); }) ? h(Breakdown, { title: 'Dough wasted', note: 'balls thrown away', cols: ['Size', 'Balls'],
             rows: DOUGH_SIZES.filter(function (k) { return wastedInMonth(ym, k); }).map(function (k) { return { cells: [sizeName(k), wastedInMonth(ym, k)] }; }).concat([{ total: true, cells: ['Total', DOUGH_SIZES.reduce(function (a, k) { return a + wastedInMonth(ym, k); }, 0)] }]) }) : null,
+          WASTE_KINDS.some(function (k) { return wastedKindInMonth(ym, k[0]); }) ? h(Breakdown, { title: 'Wasted as', note: 'balls, all sizes', cols: ['What', 'Balls'],
+            rows: WASTE_KINDS.filter(function (k) { return wastedKindInMonth(ym, k[0]); }).map(function (k) { return { cells: [k[1], wastedKindInMonth(ym, k[0])] }; }) }) : null,
           s.orders.some(function (o) { return o.loyaltyFree; }) ? (function () {
             var lf = s.orders.filter(function (o) { return o.loyaltyFree; });
             return h(Breakdown, { title: 'Free pizzas', note: 'loyalty, every 8th pizza', cols: ['', 'Pizzas', 'Value EGP'], rows: [{ cells: ['Given free', lf.reduce(function (a, o) { return a + (Number(o.loyaltyFree.count) || 1); }, 0), fmt(lf.reduce(function (a, o) { return a + loyaltyAmt(o); }, 0))] }] });
