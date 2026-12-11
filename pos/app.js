@@ -435,7 +435,7 @@
               h('span', null, (freeObj ? '✔ ' : '') + '🎁 ' + ((freeObj || cheap).count > 1 ? (freeObj || cheap).count + ' free pizzas' : 'Free pizza') + ' (8th pizza)'),
               h('span', { className: 'meta' }, (freeObj || cheap).item + ((freeObj || cheap).size ? ' ' + sizeShort((freeObj || cheap).size) : '') + ' −' + fmt((freeObj || cheap).amount) + (pre ? ' · already applied' : ''))) : null,
             h(M.OrderTotals, { subtotal: gross, discount: discount + free, discountLabel: charity ? 'Charity (free)' : free && discount ? 'Free pizza (8th) + ' + discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }) : free ? 'Free pizza (8th pizza)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), total: total }),
-            h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Payment method' }, [['cash', 'Cash'], ['card', 'Card'], ['instapay', 'InstaPay']].concat(props.onPayLater ? [['later', 'Pay later']] : []).concat([['charity', 'Charity']]).map(function (m) {
+            h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Payment method' }, [['cash', 'Cash'], ['instapay', 'InstaPay']].concat(props.onPayLater ? [['later', 'Pay later']] : []).concat([['charity', 'Charity']]).map(function (m) {
               return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
             })),
             method[0] === 'cash' ? h('div', { className: 'ps-col', style: { gap: '2px' } },
@@ -689,7 +689,7 @@
     return { orders: orders, paid: paid, revenue: revenue, pizzas: pizzas, avg: paid.length ? Math.round(revenue / paid.length) : 0 };
   }
   function StatTiles(props) {
-    return h('div', { className: 'stats' }, props.tiles.map(function (s) {
+    return h('div', { className: 'stats' + (props.tiles.length === 3 ? ' stats-3' : '') }, props.tiles.map(function (s) {
       return h('div', { key: s[0], className: 'stat ps-card' }, h('div', { className: 'sticker', style: { color: 'var(--ink-muted)' } }, s[0].toUpperCase()), h('div', { className: 'amount stat-n' }, s[1]), s[2] ? h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, s[2]) : null);
     }));
   }
@@ -790,6 +790,9 @@
     var scoped = range[0] === 'today' ? list.filter(function (o) { return isToday(o.createdAt); }) : list.filter(function (o) { return inMonth(o.createdAt, ym[0]); });
     var shown = scoped.filter(function (o) { return filt[0] === 'all' || (filt[0] === 'unpaid' ? !o.paid && o.status !== 'void' : filt[0] === 'active' ? (o.status === 'kitchen' || o.status === 'ready' || o.status === 'open') : o.status === 'done'); });
     var t = summarize(scoped);
+    // Today's money split by how it was paid (owner only), plus what is still waiting to be paid.
+    function byMethod(m) { var l = t.paid.filter(function (o) { return ((o.payment && o.payment.method) || 'cash') === m; }); return [egp(l.reduce(function (a, o) { return a + orderTotal(o); }, 0)), l.length + (l.length === 1 ? ' order' : ' orders')]; }
+    var waiting = t.orders.filter(function (o) { return live(o) && !o.paid && !o.charity; });
     function setRange(r) { range[1](r); lsSet('mg-pos-range', r); }
     function shift(n) { var y = ym[0][0], m = ym[0][1] + n; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } ym[1]([y, m]); }
     var isCurrent = ym[0][0] === now.getFullYear() && ym[0][1] === now.getMonth();
@@ -817,7 +820,9 @@
           h('span', { className: 'title ps-up month-name' }, MONTHS[ym[0][1]] + ' ' + ym[0][0]),
           h('button', { className: 'ps-key ps-press mini', onClick: function () { shift(1); }, disabled: isCurrent, 'aria-label': 'Next month' }, '›')) :
           h('span', { className: 'title ps-up month-name' }, now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
-      ROLE.cashier ? null : range[0] === 'today' ? h(StatTiles, { tiles: [['Orders today', t.orders.length], ['Paid today', egp(t.revenue)], ['Pizzas today', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] }) :
+      ROLE.cashier ? null : range[0] === 'today' ? h('div', { className: 'ps-col', style: { gap: 'var(--space-4)' } },
+        h(StatTiles, { tiles: [['Orders today', t.orders.length], ['Paid today', egp(t.revenue)], ['Pizzas today', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] }),
+        h(StatTiles, { tiles: [['Cash today'].concat(byMethod('cash')), ['InstaPay today'].concat(byMethod('instapay')), ['Not paid yet', egp(waiting.reduce(function (a, o) { return a + orderTotal(o); }, 0)), waiting.length + (waiting.length === 1 ? ' order' : ' orders')]] })) :
         h(MonthReport, { ym: ym[0], list: scoped, exportCsv: exportCsv, focus: function (id) { filt[1]('all'); open[1](id); setTimeout(function () { var el = document.getElementById('o-' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); } }),
       h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, range[0] === 'today' ? 'Today\'s orders' : 'All ' + MONTHS[ym[0][1]] + ' orders'),
         h('div', { className: 'filters', role: 'radiogroup', 'aria-label': 'Filter orders' }, [['all', 'All'], ['active', 'Active'], ['unpaid', 'Unpaid'], ['done', 'Done']].map(function (f) {
@@ -1029,7 +1034,7 @@
             h('label', { className: 'sticker sec-label', htmlFor: 'settle-keep' }, 'Keep unpaid (customer names, separated by commas)'),
             h('input', { id: 'settle-keep', className: 'field', value: keep[0], onChange: function (e) { keep[1](e.target.value); skip[1]({}); } }),
             h('span', { className: 'sticker sec-label' }, 'Record as'),
-            h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Record as' }, [['cash', 'Cash'], ['card', 'Card'], ['instapay', 'InstaPay']].map(function (m) {
+            h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Record as' }, [['cash', 'Cash'], ['instapay', 'InstaPay']].map(function (m) {
               return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
             }))),
           h('div', { className: 'settle-list' }, loaded[0] == null ? h('div', { className: 'empty meta' }, 'Loading unpaid orders…') :
