@@ -68,7 +68,8 @@
   var COUNTER_CHANNELS = ['clubhouse', 'pickup', 'delivery', 'cafe'];
   // Cafe orders are anonymous: no customer name or phone asked for or saved.
   var NO_CUSTOMER = ['cafe']; // the choices under New order, in this order
-  var COMPOUNDS = ['Mountain View Chillout Park', 'Grand Heights', 'Green 5', 'NEOM October'];
+  // Delivery compounds (same as the website's list, plus NEOM October). 'Other…' lets the cashier type any other place.
+  var COMPOUNDS = ['Grand Heights', 'Kayan', 'Mountain View iCity', 'Mountain View Chillout Park', 'Green 5', 'Nyoum', 'SODIC October Plaza', 'NEOM October'];
 
   /* ------------------------------------------------------------------ helpers */
   function uid(n) { var s = ''; var c = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789'; for (var i = 0; i < (n || 6); i++) s += c[Math.floor(Math.random() * c.length)]; return s; }
@@ -577,7 +578,7 @@
       var anon = NO_CUSTOMER.indexOf(draft.channel) >= 0;
       if (!anon && !nameOk(draft.customer)) { err[1]('Enter the customer\u2019s full name: at least two names.'); checked[1](true); return false; }
       if (!anon && !phoneOk(draft.phone)) { err[1]('Enter an 11-digit phone number, e.g. 01012345678.'); checked[1](true); return false; }
-      if (draft.channel === 'delivery' && !draft.compound) { err[1]('Pick the compound for this delivery.'); return false; }
+      if (draft.channel === 'delivery' && !String(draft.compound || '').trim()) { err[1](draft.otherCompound ? 'Type the compound or area for this delivery.' : 'Pick the compound for this delivery.'); return false; }
       err[1](''); checked[1](false); return true;
     }
     function buildOrder(sendNow) {
@@ -629,8 +630,9 @@
           NO_CUSTOMER.indexOf(draft.channel) >= 0 ? h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Cafe order · no customer name or phone needed') : h('div', { className: 'fields' },
             h('input', { id: 'cust-name', className: 'field', placeholder: 'Customer full name', autoComplete: 'off', value: draft.customer, onChange: function (e) { set({ customer: e.target.value }); }, 'aria-label': 'Customer full name', 'aria-invalid': checked[0] && !nameOk(draft.customer) ? 'true' : undefined }),
             h('input', { id: 'cust-phone', className: 'field', placeholder: 'Phone (11 digits)', inputMode: 'numeric', autoComplete: 'off', value: draft.phone, onChange: function (e) { set({ phone: cleanPhone(e.target.value) }); }, 'aria-label': 'Phone, 11 digits', 'aria-invalid': checked[0] && !phoneOk(draft.phone) ? 'true' : undefined }),
-            draft.channel === 'delivery' ? h('select', { id: 'compound', className: 'field', value: draft.compound, onChange: function (e) { set({ compound: e.target.value }); }, 'aria-label': 'Compound' },
-              h('option', { value: '' }, 'Compound…'), COMPOUNDS.map(function (c) { return h('option', { key: c, value: c }, c); })) : null,
+            draft.channel === 'delivery' ? h('select', { id: 'compound', className: 'field', value: COMPOUNDS.indexOf(draft.compound) >= 0 ? draft.compound : (draft.compound || draft.otherCompound ? '__other' : ''), onChange: function (e) { var v = e.target.value; set(v === '__other' ? { compound: '', otherCompound: true } : { compound: v, otherCompound: false }); }, 'aria-label': 'Compound' },
+              h('option', { value: '' }, 'Compound…'), COMPOUNDS.map(function (c) { return h('option', { key: c, value: c }, c); }), h('option', { value: '__other' }, 'Other…')) : null,
+            draft.channel === 'delivery' && (draft.otherCompound || (draft.compound && COMPOUNDS.indexOf(draft.compound) < 0)) ? h('input', { id: 'compound-other', className: 'field', placeholder: 'Compound / area name', autoComplete: 'off', value: draft.compound, onChange: function (e) { set({ compound: e.target.value.slice(0, 80), otherCompound: true }); }, 'aria-label': 'Other compound or area' }) : null,
             draft.channel === 'delivery' ? h('input', { id: 'unit', className: 'field', placeholder: 'Unit / building', value: draft.unit, onChange: function (e) { set({ unit: e.target.value }); }, 'aria-label': 'Unit' }) : null)),
         loy ? (function () {
           var n = pizzasIn(draft), f = freeCountFor(loy, n), who = draft.customer || loy.name || 'This customer';
