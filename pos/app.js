@@ -57,11 +57,11 @@
     { id: 'cheese-lovers', cat: 'america', name: 'Cheese Lovers', ar: 'عشاق الجبنة', prices: [null, 215, 350], extra: ['Extra blue cheese', 35], desc: 'Tomato sauce · Mozzarella · Parmesan · Blue cheese' },
     { id: 'pastrami', cat: 'egypt', name: 'Pastrami', ar: 'باسترامي', prices: [null, 225, 365], extra: ['Extra pastrami', 40], tags: ['chefs'], desc: 'Tomato sauce · Buffalo mozzarella · Premium pastrami · Fresh parsley · Extra virgin olive oil' },
     { id: 'nutella-star', cat: 'nutella', name: 'Nutella Star', ar: 'نجمة نوتيلا', prices: [null, 165, 270], toppings: true, desc: 'Authentic Nutella · Nutella-filled crust · Neapolitan-style dough · Powdered sugar' },
-    // Sodas: no longer sold (hidden), kept so past orders still show their name and count as drinks.
+    // Drinks: no longer sold (hidden), kept so past orders still show their names and count as drinks in reports.
     { id: 'sodas', cat: 'drinks', name: 'Sodas', hidden: true, ar: 'مشروبات غازية', price: 40, variants: ['Pepsi', 'Pepsi Diet', '7Up', 'Coca-Cola', 'Coca-Cola Zero', 'Sprite'], desc: '330ml can' },
-    { id: 'schweppes', cat: 'drinks', name: 'Schweppes', ar: 'شويبس', price: 45, variants: ['Pomegranate', 'Tangerine'], desc: 'Sparkling · can' },
-    { id: 'fayrouz', cat: 'drinks', name: 'Fayrouz', ar: 'فيروز', price: 45, variants: ['Pineapple', 'Apple', 'Pear'], desc: 'Malt drink · 330ml' },
-    { id: 'water', cat: 'drinks', name: 'Water', ar: 'مياه معدنية', price: 25, variants: ['Still'], desc: 'Mineral · 600ml' }
+    { id: 'schweppes', cat: 'drinks', name: 'Schweppes', hidden: true, ar: 'شويبس', price: 45, variants: ['Pomegranate', 'Tangerine'], desc: 'Sparkling · can' },
+    { id: 'fayrouz', cat: 'drinks', name: 'Fayrouz', hidden: true, ar: 'فيروز', price: 45, variants: ['Pineapple', 'Apple', 'Pear'], desc: 'Malt drink · 330ml' },
+    { id: 'water', cat: 'drinks', name: 'Water', hidden: true, ar: 'مياه معدنية', price: 25, variants: ['Still'], desc: 'Mineral · 600ml' }
   ];
   var BY_ID = {}; MENU.forEach(function (m) { BY_ID[m.id] = m; });
   var CHANNELS = [['pickup', 'Pickup'], ['delivery', 'Delivery'], ['website', 'margreeta.com'], ['talabat', 'Talabat'], ['clubhouse', 'Clubhouse'], ['cafe', 'Cafe']]; // all channels, for labels and reports
@@ -613,7 +613,7 @@
         h(DoughBar),
         soldIds.length ? h('div', { className: 'sold-row' }, h('span', { className: 'sticker', style: { color: 'var(--ink-muted)' } }, 'SOLD OUT · TAP TO RESTORE'),
           soldIds.map(function (id) { return h('button', { key: id, className: 'chip ps-press', onClick: function () { setSoldOut(id, false); toast(BY_ID[id].name + ' is back on'); } }, h(M.Icon, { name: 'ban' }), BY_ID[id].name); })) : null,
-        CATS.map(function (c) {
+        CATS.filter(function (c) { return MENU.some(function (m) { return m.cat === c.id && !m.hidden; }); }).map(function (c) {
           return h('section', { key: c.id, className: 'ps-col', style: { gap: '0' }, 'aria-label': c.label },
             h('span', { className: 'sticker sec-label' }, (c.stop ? c.stop + ' · ' : '') + c.label),
             h('div', { className: 'tile-grid' }, MENU.filter(function (m) { return m.cat === c.id && !m.hidden; }).map(tile)));
