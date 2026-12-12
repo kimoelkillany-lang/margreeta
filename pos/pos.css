@@ -342,12 +342,21 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 
 .toast { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(24px + env(safe-area-inset-bottom, 0px)); padding: 12px 18px; font-family: var(--font-display); font-size: 18px; text-transform: uppercase; background: var(--inverse); color: var(--on-inverse); box-shadow: var(--shadow-red); max-width: calc(100% - 32px); }
 
-@media (max-width: 900px) {
+/* Tablet held upright (about 700-900px wide): keep the order panel on the right, next to the menu, with a slimmer panel and tiles. */
+@media (min-width: 701px) and (max-width: 900px) {
+  :root { --tile-min: 132px; }
+  .counter { grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-4); }
+  .tile-grid { gap: var(--space-3); }
+  .fields { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
   .counter { grid-template-columns: minmax(0, 1fr); }
   .rail { position: static; max-height: none; }
   .lines { max-height: none; }
   .jump { display: flex; position: fixed; z-index: 6; left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); justify-content: space-between; align-items: center; min-height: 56px; padding: 0 var(--space-4);
     font-family: var(--font-display); font-size: 18px; text-transform: uppercase; background: var(--inverse); color: var(--on-inverse); border: var(--edge-width) solid var(--edge); border-radius: var(--radius-sm); box-shadow: var(--shadow-red); cursor: pointer; }
+}
+@media (max-width: 900px) {
   .stats, .stats.stats-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pay-grid { grid-template-columns: minmax(0, 1fr); }
   .pay-grid .ps-keypad { width: 100%; }
