@@ -291,6 +291,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .ticket-wrap { display: flex; flex-direction: column; gap: 12px; }
 .ticket-wrap .ps-ticket { width: auto; }
 .unpaid { align-self: flex-start; color: var(--gold); text-transform: uppercase; }
+.ticket-price { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.ticket-price .sticker { align-self: center; }
+.ticket-total { font-size: 26px; color: var(--gold); }
+.ticket-fee { color: var(--gold); opacity: .85; }
+.ticket-paid { color: #7fd39a; text-transform: uppercase; }
 .k-empty { padding: 64px var(--space-4); text-align: center; display: flex; flex-direction: column; gap: var(--space-2); }
 
 /* orders */
