@@ -679,7 +679,11 @@
         h(M.KitchenTicket, { number: orderName(o), source: (String(o.customer || '').trim() ? o.id + ' · ' : '') + channelText(o), minutes: Math.floor(since / 60), seconds: Math.floor(since % 60), status: isReady ? 'ready' : newish ? 'new' : 'firing', items: items,
           onBump: function () { var n = clone(o); if (isReady) { n.status = 'kitchen'; delete n.readyAt; } else { n.status = 'ready'; n.readyAt = Date.now(); takeDough(n); } saveOrder(n); } }),
         isReady ? h(M.Button, { variant: 'primary', block: true, onClick: function () { var n = clone(o); n.status = 'done'; n.doneAt = Date.now(); takeDough(n); saveOrder(n); toast(orderName(o) + (o.channel === 'delivery' ? ' out for delivery' : ' handed over')); } }, o.channel === 'delivery' ? 'Out for delivery' : 'Picked up') : null,
-        o.charity ? h('div', { className: 'unpaid sticker' }, 'CHARITY') : !o.paid ? h('div', { className: 'unpaid sticker' }, o.payLater ? 'PAY LATER' : 'NOT PAID YET') : null);
+        // Order price under every ticket, with whether it is paid (website delivery fee shown separately, as the customer pays it on delivery).
+        h('div', { className: 'ticket-price' },
+          h('span', { className: 'price ticket-total' }, o.charity ? 'Free' : egp(orderTotal(o))),
+          Number(o.deliveryFee) > 0 && !o.charity ? h('span', { className: 'meta ticket-fee' }, '+ ' + egp(Number(o.deliveryFee)) + ' delivery') : null,
+          h('span', { className: 'sticker ' + (o.paid && !o.charity ? 'ticket-paid' : 'unpaid') }, o.charity ? 'CHARITY' : o.paid ? 'PAID · ' + (PAY_LABEL[(o.payment && o.payment.method) || 'cash'] || 'Cash').toUpperCase() : o.payLater ? 'PAY LATER' : 'NOT PAID YET')));
     }
     return h('div', { className: 'kitchen' },
       h('div', { className: 'k-head' },
