@@ -292,6 +292,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .ticket-wrap { display: flex; flex-direction: column; gap: 12px; }
 .ticket-wrap .ps-ticket { width: auto; }
 .unpaid { align-self: flex-start; color: var(--gold); text-transform: uppercase; }
+.ticket-phone { display: block; margin-top: 4px; white-space: nowrap; font-size: 17px; font-weight: 600; color: var(--gold); text-decoration: none; letter-spacing: .02em; }
 .ticket-price { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .ticket-price .sticker { align-self: center; }
 .ticket-total { font-size: 26px; color: var(--gold); }

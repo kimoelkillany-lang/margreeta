@@ -678,7 +678,7 @@
       });
       var newish = !isReady && since < 60;
       return h('div', { key: o.id, className: 'ticket-wrap' },
-        h(M.KitchenTicket, { number: orderName(o), source: (String(o.customer || '').trim() ? o.id + ' · ' : '') + channelText(o), minutes: Math.floor(since / 60), seconds: Math.floor(since % 60), status: isReady ? 'ready' : newish ? 'new' : 'firing', items: items,
+        h(M.KitchenTicket, { number: orderName(o), source: h(React.Fragment, null, (String(o.customer || '').trim() ? o.id + ' · ' : '') + channelText(o), o.phone ? h('a', { className: 'ticket-phone', href: 'tel:' + o.phone, onClick: function (e) { e.stopPropagation(); } }, '📞 ' + o.phone) : null), minutes: Math.floor(since / 60), seconds: Math.floor(since % 60), status: isReady ? 'ready' : newish ? 'new' : 'firing', items: items,
           onBump: function () { var n = clone(o); if (isReady) { n.status = 'kitchen'; delete n.readyAt; } else { n.status = 'ready'; n.readyAt = Date.now(); takeDough(n); } saveOrder(n); } }),
         isReady ? h(M.Button, { variant: 'primary', block: true, onClick: function () { var n = clone(o); n.status = 'done'; n.doneAt = Date.now(); takeDough(n); saveOrder(n); toast(orderName(o) + (o.channel === 'delivery' ? ' out for delivery' : ' handed over')); } }, o.channel === 'delivery' ? 'Out for delivery' : 'Picked up') : null,
         // Order price under every ticket, with whether it is paid (website delivery fee shown separately, as the customer pays it on delivery).
