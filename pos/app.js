@@ -723,12 +723,13 @@
     var now = new Date(), todayIdx = now.getFullYear() === ym[0] && now.getMonth() === ym[1] ? now.getDate() - 1 : -1;
     var best = by.indexOf(Math.max.apply(null, by));
     return h('div', { className: 'ps-card chart-card' },
-      h('div', { className: 'card-h' }, h('span', { className: 'title ps-up' }, 'Paid by day'), max > 1 ? h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Best day: ' + (best + 1) + ' ' + MONTHS[ym[1]].slice(0, 3) + ' · ' + egp(by[best])) : null),
+      h('div', { className: 'card-h' }, h('span', { className: 'ps-col', style: { gap: 0 } }, h('span', { className: 'title ps-up' }, 'Paid by day'), props.openDay ? h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Tap a day to see its sales') : null), max > 1 ? h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Best day: ' + (best + 1) + ' ' + MONTHS[ym[1]].slice(0, 3) + ' · ' + egp(by[best])) : null),
       h('svg', { className: 'chart', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Paid revenue for each day of ' + MONTHS[ym[1]] },
         h('line', { className: 'c-axis', x1: L, x2: W - L, y1: H - B, y2: H - B }),
         by.map(function (v, i) {
           var bh = v ? Math.max(3, (H - B - T) * v / max) : 0, x = L + i * bw + 2;
-          return h('g', { key: i },
+          return h('g', { key: i, className: props.openDay ? 'c-day' : null, onClick: props.openDay ? function () { props.openDay(dayKey(new Date(ym[0], ym[1], i + 1).getTime())); } : null },
+            props.openDay ? h('rect', { className: 'c-hit', x: L + i * bw, y: T, width: bw, height: H - T }, h('title', null, 'Open ' + (i + 1) + ' ' + MONTHS[ym[1]])) : null,
             v ? h('rect', { className: 'c-bar' + (i === todayIdx ? ' today' : ''), x: x, y: H - B - bh, width: Math.max(2, bw - 4), height: bh, rx: 3 }, h('title', null, (i + 1) + ' ' + MONTHS[ym[1]] + ': ' + egp(v))) : null,
             (i === 0 || (i + 1) % 5 === 0) ? h('text', { className: 'c-lbl', x: x + (bw - 4) / 2, y: H - 8, textAnchor: 'middle' }, i + 1) : null,
             i === best && v ? h('text', { className: 'c-val', x: Math.min(W - 40, Math.max(30, x + (bw - 4) / 2)), y: H - B - bh - 6, textAnchor: 'middle' }, fmt(v)) : null);
@@ -762,7 +763,7 @@
     return h('div', { className: 'month' },
       h(StatTiles, { tiles: [['Orders', ordersCount, unpaid.length ? unpaid.length + ' not paid yet' : 'all paid'], ['Paid revenue', egp(s.revenue)], ['Pizzas sold', s.pizzas, ordersCount ? (s.pizzas / ordersCount).toFixed(1) + ' per order' : ''], ['Average order', s.paid.length ? egp(s.avg) : '—', 'paid orders']] }),
       h('div', { className: 'meta', style: { color: 'var(--ink-muted)', marginTop: '-12px' } }, 'Land partner share (' + Math.round(PARTNER_SHARE * 100) + '% of paid revenue): ' + egp(Math.round(s.revenue * PARTNER_SHARE))),
-      h(DayChart, { ym: ym, paid: s.paid }),
+      h(DayChart, { ym: ym, paid: s.paid, openDay: props.openDay }),
       h('div', { className: 'two-col' },
         h(Breakdown, { title: 'Pizzas', note: 'by size, all non-void orders', cols: anyMini ? ['Pizza', 'Mini', 'Small', 'Reg', 'Total', 'EGP'] : ['Pizza', 'Small', 'Reg', 'Total', 'EGP'],
           rows: pizzaRows.map(function (r) { return { cells: [r.name].concat(anyMini ? [r.Mini || '–'] : [], [r.Medium || '–', r.Regular || '–', r.qty, fmt(r.rev)]) }; }).concat(pizzaRows.length ? [{ total: true, cells: ['Total'].concat(anyMini ? [sum(pizzaRows, 'Mini')] : [], [sum(pizzaRows, 'Medium'), sum(pizzaRows, 'Regular'), sum(pizzaRows, 'qty'), fmt(sum(pizzaRows, 'rev'))]) }] : []) }),
@@ -809,9 +810,14 @@
     var S = useStore(), filt = useState('all'), open = useState(null), confirm = useState(false), paying = useState(null), settle = useState(false), loyal = useState(false), moveDay = useState(false), voidAsk = useState(null);
     var range = useState(ROLE.cashier ? 'today' : lsGet('mg-pos-range', 'today'));
     var now = new Date(), ym = useState([now.getFullYear(), now.getMonth()]);
+    // Day view (owner): any single day's sales. Defaults to yesterday.
+    var day = useState(dayKey(Date.now() - 864e5)), dayD = new Date(dayStart(day[0])), isLastDay = day[0] >= dayKey();
     useEffect(function () { if (range[0] === 'month') ensureMonth(ym[0]); }, [range[0], ym[0][0], ym[0][1]]);
+    useEffect(function () { if (range[0] === 'day') ensureMonth([dayD.getFullYear(), dayD.getMonth()]); }, [range[0], day[0]]);
+    function shiftDay(n) { var d = new Date(dayStart(day[0])); d.setDate(d.getDate() + n); var k = dayKey(d.getTime()); if (k <= dayKey()) day[1](k); }
+    function openDay(k) { day[1](k); setRange('day'); window.scrollTo(0, 0); }
     var list = Object.keys(S.orders).map(function (k) { return S.orders[k]; }).sort(function (a, b) { return b.createdAt - a.createdAt; });
-    var scoped = range[0] === 'today' ? list.filter(function (o) { return isToday(o.createdAt); }) : list.filter(function (o) { return inMonth(o.createdAt, ym[0]); });
+    var scoped = range[0] === 'today' ? list.filter(function (o) { return isToday(o.createdAt); }) : range[0] === 'day' ? list.filter(function (o) { return dayKey(o.createdAt) === day[0]; }) : list.filter(function (o) { return inMonth(o.createdAt, ym[0]); });
     var shown = scoped.filter(function (o) { return filt[0] === 'all' || (filt[0] === 'unpaid' ? !o.paid && o.status !== 'void' : filt[0] === 'active' ? (o.status === 'kitchen' || o.status === 'ready' || o.status === 'open') : o.status === 'done'); });
     var t = summarize(scoped);
     // Today's money split by how it was paid (owner only), plus what is still waiting to be paid.
@@ -836,19 +842,24 @@
     return h('div', { className: 'orders' },
       ROLE.cashier ? h('div', { className: 'range-row' }, h('span', { className: 'title ps-up month-name' }, 'Today\u2019s orders \u00b7 ' + now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))) :
       h('div', { className: 'range-row' },
-        h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Period' }, [['today', 'Today'], ['month', 'Month']].map(function (r) {
+        h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Period' }, [['today', 'Today'], ['day', 'Day'], ['month', 'Month']].map(function (r) {
           return h('button', { key: r[0], role: 'radio', 'aria-checked': range[0] === r[0] ? 'true' : 'false', className: 'ps-size ps-press range-btn', onClick: function () { setRange(r[0]); } }, h('span', { className: 'price' }, r[1]));
         })),
         range[0] === 'month' ? h('div', { className: 'month-nav' },
           h('button', { className: 'ps-key ps-press mini', onClick: function () { shift(-1); }, 'aria-label': 'Previous month' }, '‹'),
           h('span', { className: 'title ps-up month-name' }, MONTHS[ym[0][1]] + ' ' + ym[0][0]),
           h('button', { className: 'ps-key ps-press mini', onClick: function () { shift(1); }, disabled: isCurrent, 'aria-label': 'Next month' }, '›')) :
+        range[0] === 'day' ? h('div', { className: 'month-nav day-nav' },
+          h('button', { className: 'ps-key ps-press mini', onClick: function () { shiftDay(-1); }, 'aria-label': 'Previous day' }, '‹'),
+          h('span', { className: 'title ps-up month-name' }, dayD.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })),
+          h('button', { className: 'ps-key ps-press mini', onClick: function () { shiftDay(1); }, disabled: isLastDay, 'aria-label': 'Next day' }, '›'),
+          h('input', { id: 'day-pick', type: 'date', className: 'field day-pick', value: day[0], max: dayKey(), onChange: function (e) { if (e.target.value && e.target.value <= dayKey()) day[1](e.target.value); }, 'aria-label': 'Pick a day' })) :
           h('span', { className: 'title ps-up month-name' }, now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
-      ROLE.cashier ? null : range[0] === 'today' ? h('div', { className: 'ps-col', style: { gap: 'var(--space-4)' } },
-        h(StatTiles, { tiles: [['Orders today', t.orders.length], ['Paid today', egp(t.revenue)], ['Pizzas today', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] }),
-        h(StatTiles, { tiles: [['Cash today'].concat(byMethod('cash')), ['InstaPay today'].concat(byMethod('instapay')), ['Not paid yet', egp(waiting.reduce(function (a, o) { return a + orderTotal(o); }, 0)), waiting.length + (waiting.length === 1 ? ' order' : ' orders')]] })) :
-        h(MonthReport, { ym: ym[0], list: scoped, exportCsv: exportCsv, focus: function (id) { filt[1]('all'); open[1](id); setTimeout(function () { var el = document.getElementById('o-' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); } }),
-      h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, range[0] === 'today' ? 'Today\'s orders' : 'All ' + MONTHS[ym[0][1]] + ' orders'),
+      ROLE.cashier ? null : range[0] !== 'month' ? h('div', { className: 'ps-col', style: { gap: 'var(--space-4)' } },
+        h(StatTiles, { tiles: range[0] === 'today' ? [['Orders today', t.orders.length], ['Paid today', egp(t.revenue)], ['Pizzas today', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] : [['Orders', t.orders.length], ['Paid', egp(t.revenue)], ['Pizzas', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] }),
+        h(StatTiles, { tiles: [[range[0] === 'today' ? 'Cash today' : 'Cash'].concat(byMethod('cash')), [range[0] === 'today' ? 'InstaPay today' : 'InstaPay'].concat(byMethod('instapay')), ['Not paid yet', egp(waiting.reduce(function (a, o) { return a + orderTotal(o); }, 0)), waiting.length + (waiting.length === 1 ? ' order' : ' orders')]] })) :
+        h(MonthReport, { ym: ym[0], list: scoped, exportCsv: exportCsv, openDay: openDay, focus: function (id) { filt[1]('all'); open[1](id); setTimeout(function () { var el = document.getElementById('o-' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); } }),
+      h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, range[0] === 'today' ? 'Today\'s orders' : range[0] === 'day' ? 'Orders on ' + dayText(dayD.getTime()) : 'All ' + MONTHS[ym[0][1]] + ' orders'),
         h('div', { className: 'filters', role: 'radiogroup', 'aria-label': 'Filter orders' }, [['all', 'All'], ['active', 'Active'], ['unpaid', 'Unpaid'], ['done', 'Done']].map(function (f) {
           return h('button', { key: f[0], role: 'radio', 'aria-checked': filt[0] === f[0] ? 'true' : 'false', className: 'chan ps-press', onClick: function () { filt[1](f[0]); } }, f[1]);
         }))),
