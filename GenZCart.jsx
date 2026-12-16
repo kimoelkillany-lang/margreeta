@@ -51,7 +51,7 @@ const sendOrderToPos = (order) => {
 // Telegram rings even with the screen off or the POS closed. The partner is not in the group.
 // Only the order number, item count, total and area are sent: never the customer's name, phone or address.
 const TG_BOT_TOKEN = '9150235582:AAEnSfWv1M02K7KcaOCTYBSZcV8jWLbRcFM';
-const TG_CHAT_ID = 'PASTE_CHAT_ID';
+const TG_CHAT_ID = '-5482437290';
 const alertPhones = (order) => {
   try {
     if (/PASTE/.test(TG_BOT_TOKEN + TG_CHAT_ID)) return;
