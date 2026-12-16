@@ -426,3 +426,13 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .c-day { cursor: pointer; }
 .c-hit { fill: transparent; }
 .c-day:hover .c-hit { fill: rgba(127,127,127,.12); }
+
+/* New website order alert */
+.alerts-btn { appearance: none; font-family: var(--font-block); font-size: 13px; text-transform: uppercase; padding: 6px 12px; min-height: 36px; border-radius: var(--radius-full); border: 2px solid #000000; background: var(--gold); color: #000000; cursor: pointer; white-space: nowrap; }
+.web-alert-scrim { z-index: 60; }
+.web-alert { width: min(520px, 100%); }
+.web-alert .ps-ribbon { background: var(--brand-red); color: var(--on-brand-red); border-color: var(--edge); }
+.web-alert-body { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--space-6); }
+.web-alert-row .title { font-size: 26px; }
+.web-alert-row .meta { font-size: 17px; }
+.web-alert-actions .ps-btn { flex: 1; }
