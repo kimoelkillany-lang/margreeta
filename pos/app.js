@@ -524,6 +524,12 @@
   var audioCtx = null;
   function unlockAudio() { try { if (!audioCtx) { var C = window.AudioContext || window.webkitAudioContext; if (C) audioCtx = new C(); } if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) {} }
   window.addEventListener('pointerdown', unlockAudio, { passive: true }); window.addEventListener('keydown', unlockAudio);
+  // Staff screens (owner and truck, never the partner) ask for notifications by themselves on the first tap.
+  var askedNotify = false;
+  window.addEventListener('pointerdown', function () {
+    if (askedNotify || !window.__posStaff || !('Notification' in window) || Notification.permission !== 'default') return;
+    askedNotify = true; try { Notification.requestPermission().then(function (p) { if (p === 'granted') { chime(); toast('Alerts on: sound + notification for new website orders'); } emit(); }); } catch (e) {}
+  }, { passive: true });
   function beep() {
     try {
       if (!audioCtx) return; var t = audioCtx.currentTime;
@@ -1312,8 +1318,8 @@
     }, []);
     if (st[0] === 'checking') return h(Shell);
     if (st[0] === 'out') return h(Login, { message: msg[0] });
-    if (st[0] === 'partner') return h(PartnerView, { user: user[0], onSignOut: function () { msg[1](''); FB.auth.signOut(); } });
-    ROLE.cashier = isCashierEmail(user[0]);
+    if (st[0] === 'partner') { window.__posStaff = false; return h(PartnerView, { user: user[0], onSignOut: function () { msg[1](''); FB.auth.signOut(); } }); }
+    ROLE.cashier = isCashierEmail(user[0]); window.__posStaff = true;
     return h(App, { user: user[0], onSignOut: function () { msg[1](''); FB.auth.signOut(); } });
   }
 
