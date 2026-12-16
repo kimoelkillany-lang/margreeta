@@ -56,7 +56,7 @@
     { id: 'hot-honey-pepperoni', cat: 'america', name: 'Hot Honey Pepperoni', short: 'Hot Honey Pep', ar: 'بيبروني بالعسل الحار', prices: [null, 240, 390], extra: ['Extra pepperoni', 30], tags: ['chefs', 'spicy'], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Pepperoni · Hot honey sauce' },
     { id: 'cheese-lovers', cat: 'america', name: 'Cheese Lovers', ar: 'عشاق الجبنة', prices: [null, 215, 350], extra: ['Extra blue cheese', 35], desc: 'Tomato sauce · Mozzarella · Parmesan · Blue cheese' },
     { id: 'pastrami', cat: 'egypt', name: 'Pastrami', ar: 'باسترامي', prices: [null, 225, 365], extra: ['Extra pastrami', 40], tags: ['chefs'], desc: 'Tomato sauce · Buffalo mozzarella · Premium pastrami · Fresh parsley · Extra virgin olive oil' },
-    { id: 'nutella-star', cat: 'nutella', name: 'Nutella Star', ar: 'نجمة نوتيلا', prices: [null, 165, 270], toppings: true, desc: 'Authentic Nutella · Nutella-filled crust · Neapolitan-style dough · Powdered sugar' },
+    { id: 'nutella-star', cat: 'nutella', name: 'Nutella Star', ar: 'نجمة نوتيلا', prices: [null, 165, 275], toppings: true, desc: 'Authentic Nutella · Nutella-filled crust · Neapolitan-style dough · Powdered sugar' },
     // Drinks: no longer sold (hidden), kept so past orders still show their names and count as drinks in reports.
     { id: 'sodas', cat: 'drinks', name: 'Sodas', hidden: true, ar: 'مشروبات غازية', price: 40, variants: ['Pepsi', 'Pepsi Diet', '7Up', 'Coca-Cola', 'Coca-Cola Zero', 'Sprite'], desc: '330ml can' },
     { id: 'schweppes', cat: 'drinks', name: 'Schweppes', hidden: true, ar: 'شويبس', price: 45, variants: ['Pomegranate', 'Tangerine'], desc: 'Sparkling · can' },

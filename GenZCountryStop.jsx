@@ -93,7 +93,7 @@ const DATA = {
   nutella: { number: '04', accent: 'nutella', dishes: [
     { slot: 'nutella-1', image: 'nutella-1.jpg', name: { en: 'Nutella Star', ar: 'نجمة نوتيلا' }, imageAspect: '1 / 1', tags: [TAGS.nutella, TAGS.nutellaFilledCrust, TAGS.neapolitanDough, TAGS.powderedSugar], sizes: [
       { key: 'small', en: 'Small', ar: 'صغيرة', price: 165 },
-      { key: 'large', en: 'Large', ar: 'كبيرة', price: 270 }
+      { key: 'large', en: 'Large', ar: 'كبيرة', price: 275 }
     ], extrasOverride: [
       { key: 'nuts', icon: 'nuts', en: 'Nuts', ar: 'مكسرات', price: 45 },
       { key: 'marshmallows', icon: 'marshmallow', en: 'Marshmallows', ar: 'مارشميلو', price: 45 },
