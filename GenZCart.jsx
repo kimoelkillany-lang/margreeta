@@ -22,6 +22,8 @@ const POS_ITEMS = {
   'america-1': ['hot-honey-pepperoni', 'Hot Honey Pepperoni', 'Hot Honey Pep'], 'america-2': ['cheese-lovers', 'Cheese Lovers'],
   'egypt-1': ['pastrami', 'Pastrami'], 'nutella-1': ['nutella-star', 'Nutella Star'],
 };
+// Website size -> POS size (the POS calls its small dough 'Medium')
+const POS_SIZES = { small: 'Medium', large: 'Regular' };
 const newOrderRef = () => { const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789'; let s = 'MG-'; for (let i = 0; i < 6; i++) s += c[Math.floor(Math.random() * c.length)]; return s; };
 const toFirestoreValue = (v) => {
   if (v === null || v === undefined) return { nullValue: null };
@@ -209,7 +211,7 @@ function GenZCart(){
       const isDelivery = fulfillment === 'delivery';
       const lines = items.map((i, n) => {
         const m = POS_ITEMS[i.slot] || [i.slot || 'item', i.name];
-        return { key: ref + '-' + n, itemId: m[0], name: m[1], short: m[2] || m[1], size: (i.size && i.size.name) || 'Regular',
+        return { key: ref + '-' + n, itemId: m[0], name: m[1], short: m[2] || m[1], size: (i.size && POS_SIZES[i.size.key]) || 'Regular',
           extras: (i.extras || []).map(e => ({ name: e.name, price: e.price })), note: '', qty: i.qty, unit: i.price, state: 'sent', firedAt: now };
       });
       if (form.notes.trim() && lines.length) lines[0].note = 'Order note: ' + form.notes.trim().slice(0, 280);
