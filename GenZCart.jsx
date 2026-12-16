@@ -50,7 +50,7 @@ const sendOrderToPos = (order) => {
 // ---- Phone/tablet alarm for each website order: a message from the Margreeta bot into the staff Telegram group.
 // Telegram rings even with the screen off or the POS closed. The partner is not in the group.
 // Only the order number, item count, total and area are sent: never the customer's name, phone or address.
-const TG_BOT_TOKEN = 'PASTE_BOT_TOKEN';
+const TG_BOT_TOKEN = '9150235582:AAEnSfWv1M02K7KcaOCTYBSZcV8jWLbRcFM';
 const TG_CHAT_ID = 'PASTE_CHAT_ID';
 const alertPhones = (order) => {
   try {
