@@ -47,6 +47,21 @@ const sendOrderToPos = (order) => {
   return send().catch(() => new Promise(res => setTimeout(res, 2000)).then(send)).catch(() => false);
 };
 
+// ---- Phone/tablet alarm for each website order through the free ntfy app (ntfy.sh).
+// Staff install the ntfy app and subscribe to this channel; it rings even with the screen off or the POS closed.
+// Only the order number, item count, total and area are sent: never the customer's name, phone or address.
+const NTFY_TOPIC = 'margreeta-orders-a54ba75b6dde';
+const alertPhones = (order) => {
+  try {
+    const n = order.lines.reduce((a, l) => a + (l.qty || 1), 0);
+    const where = order.fulfillment === 'delivery' ? 'Delivery ' + (order.compound || '') : 'Pickup ' + (order.pickupTime || '');
+    // Plain-text body with the options in the address, so the browser sends it without an extra CORS check.
+    const opts = new URLSearchParams({ title: 'New website order ' + order.id, priority: '5', tags: 'pizza', click: 'https://margreeta.com/pos/#kitchen' });
+    return fetch('https://ntfy.sh/' + NTFY_TOPIC + '?' + opts, { method: 'POST', keepalive: true,
+      body: n + (n === 1 ? ' item' : ' items') + ' \u00b7 EGP ' + order.total + ' \u00b7 ' + where.trim() }).catch(() => {});
+  } catch (e) {}
+};
+
 function GenZCart(){
   if (window.isMargreetaOrderingClosed()) return null; // ordering closed, manually or outside working hours (site-status.js)
   const Store = window.GenZCartStore;
@@ -196,13 +211,15 @@ function GenZCart(){
           extras: (i.extras || []).map(e => ({ name: e.name, price: e.price })), note: '', qty: i.qty, unit: i.price, state: 'sent', firedAt: now };
       });
       if (form.notes.trim() && lines.length) lines[0].note = 'Order note: ' + form.notes.trim().slice(0, 280);
-      sendOrderToPos({
+      const order = {
         id: ref, createdAt: now, firedAt: now, updatedAt: now, channel: 'website', status: 'kitchen', paid: false,
         customer: `${form.firstName} ${form.lastName}`.trim().slice(0, 80), phone: form.phone.trim().slice(0, 20),
         compound: isDelivery ? form.compound.slice(0, 80) : '', unit: isDelivery ? form.address.trim().slice(0, 200) : '',
         fulfillment, pickupTime: isDelivery ? '' : form.pickupTime.trim().slice(0, 40), notes: form.notes.trim().slice(0, 300),
         websitePayment: paymentMethod, promoCode: promoApplied ? matchedPromo.code : '', discount, deliveryFee, total: finalTotal, lang, lines,
-      });
+      };
+      sendOrderToPos(order);
+      alertPhones(order);
     } catch (e) {}
   };
   const confirmOrder = () => {
