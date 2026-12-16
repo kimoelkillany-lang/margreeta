@@ -51,16 +51,16 @@ const sendOrderToPos = (order) => {
 // Telegram rings even with the screen off or the POS closed. The partner is not in the group.
 // Only the order number, item count, total and area are sent: never the customer's name, phone or address.
 const TG_BOT_TOKEN = '9150235582:AAEnSfWv1M02K7KcaOCTYBSZcV8jWLbRcFM';
-const TG_CHAT_ID = '-5482437290';
+const TG_CHAT_IDS = ['-5482437290', '-5180421177']; // iPhone group, tablet group
 const alertPhones = (order) => {
   try {
-    if (/PASTE/.test(TG_BOT_TOKEN + TG_CHAT_ID)) return;
+    if (/PASTE/.test(TG_BOT_TOKEN)) return;
     const n = order.lines.reduce((a, l) => a + (l.qty || 1), 0);
     const where = order.fulfillment === 'delivery' ? 'Delivery ' + (order.compound || '') : 'Pickup ' + (order.pickupTime || '');
     const text = '\ud83c\udf55 New website order ' + order.id + '\n' + n + (n === 1 ? ' item' : ' items') + ' \u00b7 EGP ' + order.total + ' \u00b7 ' + where.trim() + '\nhttps://margreeta.com/pos/#kitchen';
     // Form body + no-cors: the browser sends it straight away, no CORS check needed (we don't read the reply).
-    return fetch('https://api.telegram.org/bot' + TG_BOT_TOKEN + '/sendMessage', { method: 'POST', mode: 'no-cors', keepalive: true,
-      body: new URLSearchParams({ chat_id: TG_CHAT_ID, text, disable_web_page_preview: 'true' }) }).catch(() => {});
+    TG_CHAT_IDS.forEach(chat_id => fetch('https://api.telegram.org/bot' + TG_BOT_TOKEN + '/sendMessage', { method: 'POST', mode: 'no-cors', keepalive: true,
+      body: new URLSearchParams({ chat_id, text, disable_web_page_preview: 'true' }) }).catch(() => {}));
   } catch (e) {}
 };
 
