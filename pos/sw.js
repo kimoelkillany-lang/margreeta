@@ -2,7 +2,7 @@
    Orders are NOT handled here. Firestore keeps its own offline copy and syncs when the connection is back.
    App files: network first (so updates show up right away), cached copy if the network is down or slow.
    Google Fonts: cached copy first, refreshed in the background. */
-var CACHE = 'margreeta-pos-v7';
+var CACHE = 'margreeta-pos-v8';
 var SHELL = [
   './', 'index.html', 'pos.css', 'components.js', 'app.js', 'firebase-config.js', 'manifest.webmanifest',
   'vendor/react.production.min.js', 'vendor/react-dom.production.min.js',
@@ -51,4 +51,14 @@ self.addEventListener('fetch', function (e) {
   if (url.origin === self.location.origin) { e.respondWith(networkFirst(req)); return; }
   if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') { e.respondWith(cacheFirst(req)); return; }
   // Everything else (Firebase sign-in and Firestore) goes straight to the network.
+});
+
+// Tapping a "New website order" notification brings the POS to the front (or opens it) on the Kitchen screen.
+self.addEventListener('notificationclick', function (e) {
+  e.notification.close();
+  var url = (e.notification.data && e.notification.data.url) || './#kitchen';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) { if (list[i].url.indexOf('/pos') >= 0 && 'focus' in list[i]) { list[i].navigate && list[i].navigate(new URL(url, self.location.href).href).catch(function () {}); return list[i].focus(); } }
+    return self.clients.openWindow ? self.clients.openWindow(url) : undefined;
+  }));
 });

@@ -212,10 +212,16 @@
     if (!FB) { goLocal(); return; }
     var db = FB.db, d = new Date();
     Store.db = db; Store.orders = {}; Store.live = {}; Store.older = {}; Store.loaded = {}; Store.soldOut = {};
-    Store.since = monthStart(d.getFullYear(), d.getMonth() - 1); Store.fromCache = true; Store.mode = 'connecting'; emit();
+    Store.since = monthStart(d.getFullYear(), d.getMonth() - 1); Store.fromCache = true; Store.mode = 'connecting'; Store.webSeeded = false; Store.webSeen = {}; emit();
     Store.unsub.push(db.collection('orders').where('createdAt', '>=', Store.since).onSnapshot({ includeMetadataChanges: true }, function (snap) {
       var o = {}; snap.docs.forEach(function (doc) { o[doc.id] = fromDb(doc.data()); });
       Store.live = o; Store.fromCache = snap.metadata.fromCache; mergeOrders(); updateMode(); emit();
+      // New website orders: the first full list from the server is what was already there (no alert); anything added after that alerts.
+      if (!Store.webSeeded) { if (!snap.metadata.fromCache) { snap.docs.forEach(function (d) { Store.webSeen[d.id] = true; }); Store.webSeeded = true; } }
+      else snap.docChanges().forEach(function (c) {
+        if (c.type !== 'added' || Store.webSeen[c.doc.id]) return; Store.webSeen[c.doc.id] = true;
+        var n = o[c.doc.id]; if (n && n.channel === 'website' && n.status !== 'void' && Date.now() - (n.createdAt || 0) < 30 * 60e3) newWebsiteOrder(n);
+      });
     }, storeError));
     // Make sure this month's and last month's orders have their sales copy (orders saved before the Sales view existed).
     db.collection('sales').where('createdAt', '>=', Store.since).get().then(function (have) {
@@ -525,6 +531,61 @@
         g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.25, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.22);
         o.connect(g).connect(audioCtx.destination); o.start(t + d); o.stop(t + d + 0.25); });
     } catch (e) {}
+  }
+  // New website order: a bell-like chime (different from the dough alarm), a pop-up on every POS screen,
+  // and a phone/tablet notification when alerts are turned on.
+  function chime() {
+    try {
+      if (!audioCtx) return; if (audioCtx.state === 'suspended') audioCtx.resume(); var t = audioCtx.currentTime;
+      [[988, 0], [1319, 0.18], [1568, 0.36], [1319, 0.9], [1568, 1.08], [1976, 1.26]].forEach(function (n) { var o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.type = 'sine'; o.frequency.value = n[0];
+        g.gain.setValueAtTime(0.0001, t + n[1]); g.gain.exponentialRampToValueAtTime(0.45, t + n[1] + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + n[1] + 0.5);
+        o.connect(g).connect(audioCtx.destination); o.start(t + n[1]); o.stop(t + n[1] + 0.55); });
+      window.__chimes = (window.__chimes || 0) + 1;
+    } catch (e) {}
+  }
+  function webAlertText(o) {
+    var pz = (o.lines || []).filter(function (l) { return l.state !== 'void'; }).reduce(function (a, l) { return a + (Number(l.qty) || 0); }, 0);
+    return [orderName(o), pz + (pz === 1 ? ' item' : ' items'), egp(orderTotal(o)), o.fulfillment === 'delivery' ? 'Delivery ' + (o.compound || '') : 'Pickup' + (o.pickupTime ? ' ' + o.pickupTime : '')].join(' · ');
+  }
+  function notifyOn() { return 'Notification' in window && Notification.permission === 'granted'; }
+  function newWebsiteOrder(o) {
+    Store.webAlerts = (Store.webAlerts || []).concat([o.id]); emit(); chime();
+    try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); } catch (e) {}
+    if (notifyOn()) {
+      var title = '🍕 New website order', opts = { body: webAlertText(o), tag: 'web-' + o.id, renotify: true, requireInteraction: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', vibrate: [300, 150, 300], data: { url: location.pathname + '#kitchen' } };
+      var show = function () { try { new Notification(title, opts); } catch (e) {} };
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) navigator.serviceWorker.getRegistration().then(function (r) { if (r && r.showNotification) r.showNotification(title, opts).catch(show); else show(); }).catch(show); else show();
+    }
+  }
+  function turnOnAlerts() {
+    unlockAudio(); setTimeout(chime, 50);
+    if (!('Notification' in window)) { toast('Sound alerts are on. This browser can\u2019t show notifications.'); emit(); return; }
+    Notification.requestPermission().then(function (p) {
+      toast(p === 'granted' ? 'Alerts on: sound + notification for new website orders' : 'Sound alerts are on. Notifications are blocked: allow them for margreeta.com in Chrome\u2019s site settings.');
+      emit();
+    });
+  }
+  // Pop-up for new website orders. The chime repeats every 8 seconds (up to 3 minutes) until someone taps OK.
+  function WebOrderAlert(props) {
+    var S = useStore(), ids = (S.webAlerts || []).filter(function (id) { return S.orders[id]; });
+    useEffect(function () {
+      if (!ids.length) return; var n = 0, t = setInterval(function () { if (++n > 22) { clearInterval(t); return; } chime(); }, 8000);
+      return function () { clearInterval(t); };
+    }, [ids.join()]);
+    // While a payment screen is open (change due), the pop-up waits; the chime still plays.
+    if (!ids.length || S.payOpen > 0) return null;
+    function done() { Store.webAlerts = []; emit(); }
+    return h('div', { className: 'scrim web-alert-scrim' },
+      h('div', { className: 'sheet ps-card web-alert', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': 'New website order' },
+        h(M.Ribbon, { words: ['New website order'], repeat: 6 }),
+        h('div', { className: 'web-alert-body' },
+          ids.map(function (id) { var o = S.orders[id]; return h('div', { key: id, className: 'web-alert-row' },
+            h('div', { className: 'title' }, '🍕 ' + orderName(o)),
+            h('div', { className: 'meta' }, webAlertText(o).split(' · ').slice(1).join(' · ')),
+            o.phone ? h('div', { className: 'meta' }, '📞 ' + o.phone) : null); })),
+        h('div', { className: 'sheet-foot web-alert-actions' },
+          h(M.Button, { variant: 'send', size: 'lg', onClick: function () { done(); props.onOpen(); } }, 'Open kitchen'),
+          h(M.Button, { size: 'lg', onClick: done }, 'OK'))));
   }
   function DoughAlarm() {
     var S = useStore(), ack = useState(lsGet('mg-pos-dough-ack', {})), add = useState(null);
@@ -1123,9 +1184,12 @@
             var n = v[0] === 'kitchen' ? firing + ready : 0;
             return h('button', { key: v[0], className: 'view-btn ps-press', 'aria-current': view[0] === v[0] ? 'page' : undefined, onClick: function () { go(v[0]); } }, v[1], n ? h('span', { className: 'count' }, n) : null);
           })),
-          h('div', { className: 'bar-right' }, h(M.StatusBadge, { status: mode[1] }, mode[0]), h('span', { className: 'time-chip price' }, clock(now[0]))))),
+          h('div', { className: 'bar-right' },
+            !notifyOn() ? h('button', { type: 'button', className: 'alerts-btn ps-press', onClick: turnOnAlerts, title: 'Sound and notification when a website order comes in' }, '🔔 Turn on alerts') : null,
+            h(M.StatusBadge, { status: mode[1] }, mode[0]), h('span', { className: 'time-chip price' }, clock(now[0]))))),
       h('main', { className: 'main' },
         view[0] === 'counter' ? h(Counter, { draft: draft[0], setDraft: draft[1] }) : view[0] === 'kitchen' ? h(Kitchen) : h(Orders, { openInCounter: openInCounter, user: props.user, onSignOut: props.onSignOut })),
+      h(WebOrderAlert, { onOpen: function () { go('kitchen'); } }),
       h(DoughAlarm),
       h(Toast));
   }
