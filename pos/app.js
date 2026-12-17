@@ -563,14 +563,6 @@
       if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) navigator.serviceWorker.getRegistration().then(function (r) { if (r && r.showNotification) r.showNotification(title, opts).catch(show); else show(); }).catch(show); else show();
     }
   }
-  function turnOnAlerts() {
-    unlockAudio(); setTimeout(chime, 50);
-    if (!('Notification' in window)) { toast('Sound alerts are on. This browser can\u2019t show notifications.'); emit(); return; }
-    Notification.requestPermission().then(function (p) {
-      toast(p === 'granted' ? 'Alerts on: sound + notification for new website orders' : 'Sound alerts are on. Notifications are blocked: allow them for margreeta.com in Chrome\u2019s site settings.');
-      emit();
-    });
-  }
   // Pop-up for new website orders. The chime repeats every 8 seconds (up to 3 minutes) until someone taps OK.
   function WebOrderAlert(props) {
     var S = useStore(), ids = (S.webAlerts || []).filter(function (id) { return S.orders[id]; });
@@ -1191,7 +1183,6 @@
             return h('button', { key: v[0], className: 'view-btn ps-press', 'aria-current': view[0] === v[0] ? 'page' : undefined, onClick: function () { go(v[0]); } }, v[1], n ? h('span', { className: 'count' }, n) : null);
           })),
           h('div', { className: 'bar-right' },
-            !notifyOn() ? h('button', { type: 'button', className: 'alerts-btn ps-press', onClick: turnOnAlerts, title: 'Sound and notification when a website order comes in' }, '🔔 Turn on alerts') : null,
             h(M.StatusBadge, { status: mode[1] }, mode[0]), h('span', { className: 'time-chip price' }, clock(now[0]))))),
       h('main', { className: 'main' },
         view[0] === 'counter' ? h(Counter, { draft: draft[0], setDraft: draft[1] }) : view[0] === 'kitchen' ? h(Kitchen) : h(Orders, { openInCounter: openInCounter, user: props.user, onSignOut: props.onSignOut })),
