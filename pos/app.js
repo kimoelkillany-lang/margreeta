@@ -65,6 +65,7 @@
   ];
   var BY_ID = {}; MENU.forEach(function (m) { BY_ID[m.id] = m; });
   var CHANNELS = [['pickup', 'Pickup'], ['delivery', 'Delivery'], ['website', 'margreeta.com'], ['talabat', 'Talabat'], ['clubhouse', 'Clubhouse'], ['cafe', 'Cafe']]; // all channels, for labels and reports
+  function chName(id) { var c = CHANNELS.filter(function (c) { return c[0] === id; })[0]; return c ? c[1] : (id || ''); }
   var COUNTER_CHANNELS = ['clubhouse', 'pickup', 'delivery', 'cafe'];
   // Cafe orders are anonymous: no customer name or phone asked for or saved.
   var NO_CUSTOMER = ['cafe']; // the choices under New order, in this order
@@ -554,6 +555,21 @@
     return [orderName(o), pz + (pz === 1 ? ' item' : ' items'), egp(orderTotal(o)), o.fulfillment === 'delivery' ? 'Delivery ' + (o.compound || '') : 'Pickup' + (o.pickupTime ? ' ' + o.pickupTime : '')].join(' · ');
   }
   function notifyOn() { return 'Notification' in window && Notification.permission === 'granted'; }
+  // Telegram alarm for new orders made on the POS (website orders send their own from the website).
+  // Same bot and groups as GenZCart.jsx. Only the order number, items, total and channel are sent: no name or phone.
+  var TG_BOT_TOKEN = '9150235582:AAEnSfWv1M02K7KcaOCTYBSZcV8jWLbRcFM', TG_CHAT_IDS = ['-5482437290', '-5180421177'];
+  function alertPhonesPos(o) {
+    try {
+      var n = (o.lines || []).reduce(function (a, l) { return a + (l.state === 'void' ? 0 : (l.qty || 1)); }, 0);
+      var where = o.channel === 'delivery' ? 'Delivery ' + (o.compound || '') : chName(o.channel);
+      var text = '\ud83e\uddfe New POS order ' + o.id + '\n' + n + (n === 1 ? ' item' : ' items') + ' \u00b7 EGP ' + orderTotal(o) + ' \u00b7 ' + String(where).trim() +
+        (o.paid ? ' \u00b7 Paid' : '') + '\nhttps://margreeta.com/pos/#kitchen';
+      TG_CHAT_IDS.forEach(function (chat) {
+        fetch('https://api.telegram.org/bot' + TG_BOT_TOKEN + '/sendMessage', { method: 'POST', mode: 'no-cors', keepalive: true,
+          body: new URLSearchParams({ chat_id: chat, text: text, disable_web_page_preview: 'true' }) }).catch(function () {});
+      });
+    } catch (e) {}
+  }
   function newWebsiteOrder(o) {
     Store.webAlerts = (Store.webAlerts || []).concat([o.id]); emit(); chime();
     try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); } catch (e) {}
@@ -651,18 +667,18 @@
     }
     function send() {
       if (!validate()) return;
-      var o = buildOrder(true); saveOrder(o);
+      var o = buildOrder(true); saveOrder(o); if (!existing) alertPhonesPos(o);
       toast(orderName(o) + (orderName(o) !== o.id ? ' (' + o.id + ')' : '') + ' sent to the kitchen'); lsSet('mg-pos-draft-meta', { channel: draft.channel }); setDraft(emptyDraft()); sel[1](null);
     }
     function charge() { if (!validate()) return; var o = buildOrder(false); if (!draft.id) set({ id: o.id }); pay[1](o); }
     function onPayLater(d) {
       var o = takeDough(applyDiscount(buildOrder(true), d)); // sent to the kitchen now, so the dough is used now
-      o.payLater = true; o.payLaterAt = Date.now(); saveOrder(o);
+      o.payLater = true; o.payLaterAt = Date.now(); saveOrder(o); if (!existing) alertPhonesPos(o);
     }
     function onPaid(res, d) {
       var o = takeDough(applyDiscount(buildOrder(true), d)); o.paid = true; o.paidAt = Date.now(); o.payment = res; if (res.method === 'charity') o.charity = true;
       if (o.status === 'open') o.status = 'done';
-      saveOrder(o);
+      saveOrder(o); if (!existing) alertPhonesPos(o);
     }
     function tile(m) {
       return h(M.MenuItemTile, { key: m.id, name: m.name, nameAr: m.ar, price: m.variants ? m.price : fromPrice(m), fromLabel: m.variants ? (m.variants.length > 1 ? 'each' : false) : 'from', image: photoOf(m), tags: m.tags, qty: qtyOf[m.id] || 0, soldOut: !!S.soldOut[m.id], onClick: function () { sheet[1]({ item: m }); } });
