@@ -233,6 +233,7 @@
       });
     }).catch(function () {});
     Store.unsub.push(db.doc('menu/state').onSnapshot(function (s) { Store.soldOut = (s.exists && s.data().soldOut) || {}; emit(); }, function () {}));
+    restoreOnce(db, 'nutella-star', '2026-12-17');
     Store.dough = null;
     Store.unsub.push(db.doc('menu/dough').onSnapshot(function (s) { Store.dough = s.exists ? s.data() : null; emit(); }, function () {}));
     Store.doughWaste = {};
@@ -327,6 +328,16 @@
     o.doughUsed = now; changeDough(neg); return o;
   }
 
+  // One-time "back on" for an item, done by the first staff device online after an update. The done-marker lives in
+  // its own doc (menu/restores) so later sold-out taps, which rewrite menu/state, can't make it run again.
+  function restoreOnce(db, id, tag) {
+    var key = id + '@' + tag;
+    db.doc('menu/restores').get({ source: 'server' }).then(function (d) {
+      if (d.exists && d.data()[key]) return;
+      return db.doc('menu/state').update(new firebase.firestore.FieldPath('soldOut', id), firebase.firestore.FieldValue.delete())
+        .catch(function () {}).then(function () { var m = {}; m[key] = Date.now(); return db.doc('menu/restores').set(m, { merge: true }); });
+    }).catch(function () {});
+  }
   function setSoldOut(id, on) {
     var s = Object.assign({}, Store.soldOut); if (on) s[id] = true; else delete s[id]; Store.soldOut = s; emit();
     if (Store.db) Store.db.doc('menu/state').set({ soldOut: s }).catch(function () { toast('Could not update sold-out list.'); });
