@@ -177,9 +177,11 @@
     // the original createdAt unless the owner moved the order to another day (the truck login may not change an order's date) and receivedAt as a Firebase time.
     if (o.sentAt != null && o.createdAt === o.shownAt && o.receivedAt === o.shownAt) { o.createdAt = o.sentAt; if (window.firebase && firebase.firestore) o.receivedAt = firebase.firestore.Timestamp.fromMillis(o.receivedAt); }
     delete o.sentAt; delete o.shownAt;
+    if (o.declined && o.status === 'void') o.status = 'declined'; // saved as 'declined' so the truck login may save it; the app treats it as void
     return o;
   }
   function fromDb(o) {
+    if (o.status === 'declined') { o.status = 'void'; o.declined = true; }
     (o.lines || []).forEach(function (l) { l.extras = (l.extras || []).map(function (e) { return Array.isArray(e) ? e : [e.name, e.price]; }); });
     // Website orders carry Firebase's own receive time. Use it instead of the customer's phone clock, which may be off.
     if (o.receivedAt && typeof o.receivedAt.toMillis === 'function') {
@@ -757,6 +759,11 @@
     var all = Object.keys(S.orders).map(function (k) { return S.orders[k]; });
     var firing = all.filter(function (o) { return o.status === 'kitchen'; }).sort(function (a, b) { return a.firedAt - b.firedAt; });
     var ready = all.filter(function (o) { return o.status === 'ready'; }).sort(function (a, b) { return a.readyAt - b.readyAt; });
+    var declineAsk = useState(null);
+    function decline(o) {
+      var n = clone(o); n.status = 'void'; n.declined = true; n.declinedAt = Date.now(); saveOrder(n); declineAsk[1](null);
+      toast(orderName(o) + ' declined' + (o.phone ? '. Call the customer: ' + o.phone : ''));
+    }
     function ticket(o, isReady) {
       var since = Math.max(0, (isReady ? o.readyAt - o.firedAt : t[0] - o.firedAt) / 1000); // never below 00:00 (tablet clocks can differ slightly)
       var items = (o.lines || []).filter(function (l) { return l.state === 'sent' || l.state === 'held'; }).map(function (l) {
@@ -766,6 +773,11 @@
       return h('div', { key: o.id, className: 'ticket-wrap' },
         h(M.KitchenTicket, { number: orderName(o), source: h(React.Fragment, null, (String(o.customer || '').trim() ? o.id + ' · ' : '') + channelText(o), o.phone ? h('a', { className: 'ticket-phone', href: 'tel:' + o.phone, onClick: function (e) { e.stopPropagation(); } }, '📞 ' + o.phone) : null), minutes: Math.floor(since / 60), seconds: Math.floor(since % 60), status: isReady ? 'ready' : newish ? 'new' : 'firing', items: items,
           onBump: function () { var n = clone(o); if (isReady) { n.status = 'kitchen'; delete n.readyAt; } else { n.status = 'ready'; n.readyAt = Date.now(); takeDough(n); } saveOrder(n); } }),
+        !isReady ? (declineAsk[0] === o.id
+          ? h('div', { className: 'decline-ask' }, h('span', { className: 'meta' }, 'Decline ' + orderName(o) + '?'),
+              h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { decline(o); } }, 'Yes, decline'),
+              h(M.Button, { onClick: function () { declineAsk[1](null); } }, 'Keep'))
+          : h('button', { className: 'link decline-btn', onClick: function () { declineAsk[1](o.id); } }, 'Decline order')) : null,
         isReady ? h(M.Button, { variant: 'primary', block: true, onClick: function () { var n = clone(o); n.status = 'done'; n.doneAt = Date.now(); takeDough(n); saveOrder(n); toast(orderName(o) + (o.channel === 'delivery' ? ' out for delivery' : ' handed over')); } }, o.channel === 'delivery' ? 'Out for delivery' : 'Picked up') : null,
         // Order price under every ticket, with whether it is paid (website delivery fee shown separately, as the customer pays it on delivery).
         h('div', { className: 'ticket-price' },
@@ -886,7 +898,7 @@
     list.slice().sort(function (a, b) { return a.createdAt - b.createdAt; }).forEach(function (o) {
       var d = new Date(o.createdAt), date = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
       (o.lines || []).forEach(function (l) {
-        rows.push([date, clock(o.createdAt), o.id, chanLabel(o.channel), o.customer, o.phone, o.compound, o.unit, o.status === 'void' ? 'Void' : o.status === 'done' ? 'Done' : o.status === 'ready' ? 'Ready' : o.status === 'kitchen' ? 'In kitchen' : 'Open',
+        rows.push([date, clock(o.createdAt), o.id, chanLabel(o.channel), o.customer, o.phone, o.compound, o.unit, o.status === 'void' ? (o.declined ? 'Declined' : 'Void') : o.status === 'done' ? 'Done' : o.status === 'ready' ? 'Ready' : o.status === 'kitchen' ? 'In kitchen' : 'Open',
           o.paid ? 'Yes' : 'No', o.paid ? PAY_LABEL[(o.payment && o.payment.method) || 'cash'] : o.payLater ? 'Pay later' : '', l.name, sizeName(l.size), l.extras.map(function (e) { return e[0] + ' +' + e[1]; }).join('; '), l.note, l.qty, l.unit, l.state === 'void' ? 0 : l.unit * l.qty, l.state === 'void' ? 'Yes' : 'No', orderTotal(o), (Number(o.discount) || 0) + loyaltyAmt(o)]);
       });
     });
@@ -924,7 +936,7 @@
         toast(label + ' exported');
       } catch (e) { toast('Couldn\'t export the file here.'); }
     }
-    function st(o) { return o.status === 'void' ? ['void', 'Void'] : o.status === 'kitchen' ? ['firing', 'In kitchen'] : o.status === 'ready' ? ['ready', 'Ready'] : o.status === 'done' ? ['paid', 'Done'] : ['neutral', 'Open']; }
+    function st(o) { return o.status === 'void' ? ['void', o.declined ? 'Declined' : 'Void'] : o.status === 'kitchen' ? ['firing', 'In kitchen'] : o.status === 'ready' ? ['ready', 'Ready'] : o.status === 'done' ? ['paid', 'Done'] : ['neutral', 'Open']; }
     return h('div', { className: 'orders' },
       ROLE.cashier ? h('div', { className: 'range-row' }, h('span', { className: 'title ps-up month-name' }, 'Today\u2019s orders \u00b7 ' + now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))) :
       h('div', { className: 'range-row' },

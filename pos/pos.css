@@ -435,3 +435,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .web-alert-row .title { font-size: 26px; }
 .web-alert-row .meta { font-size: 17px; }
 .web-alert-actions .ps-btn { flex: 1; }
+
+/* Kitchen: decline an order that has not been bumped yet */
+.decline-btn { align-self: center; color: var(--brand-red, #c00); font-weight: 700; padding: 6px 10px; min-height: 36px; }
+.decline-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: center; }
