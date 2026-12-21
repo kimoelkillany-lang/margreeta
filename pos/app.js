@@ -648,17 +648,24 @@
   // Telegram alarm for new orders made on the POS (website orders send their own from the website).
   // Same bot and groups as GenZCart.jsx. Only the order number, items, total and channel are sent: no name or phone.
   var TG_BOT_TOKEN = '9150235582:AAEnSfWv1M02K7KcaOCTYBSZcV8jWLbRcFM', TG_CHAT_IDS = ['-5482437290', '-5180421177'];
-  function alertPhonesPos(o) {
+  function tgSend(text) {
     try {
-      var n = (o.lines || []).reduce(function (a, l) { return a + (l.state === 'void' ? 0 : (l.qty || 1)); }, 0);
-      var where = o.channel === 'delivery' ? 'Delivery ' + (o.compound || '') : chName(o.channel);
-      var text = '\ud83e\uddfe New POS order ' + o.id + '\n' + n + (n === 1 ? ' item' : ' items') + ' \u00b7 EGP ' + orderTotal(o) + ' \u00b7 ' + String(where).trim() +
-        (o.paid ? ' \u00b7 Paid' : '') + '\nhttps://margreeta.com/pos/#kitchen';
       TG_CHAT_IDS.forEach(function (chat) {
         fetch('https://api.telegram.org/bot' + TG_BOT_TOKEN + '/sendMessage', { method: 'POST', mode: 'no-cors', keepalive: true,
           body: new URLSearchParams({ chat_id: chat, text: text, disable_web_page_preview: 'true' }) }).catch(function () {});
       });
     } catch (e) {}
+  }
+  function tgSummary(o) {
+    var n = (o.lines || []).reduce(function (a, l) { return a + (l.state === 'void' ? 0 : (l.qty || 1)); }, 0);
+    var where = o.channel === 'delivery' || (o.channel === 'website' && o.fulfillment === 'delivery') ? 'Delivery ' + (o.compound || '') : o.channel === 'website' ? 'Website pickup' : chName(o.channel);
+    return n + (n === 1 ? ' item' : ' items') + ' \u00b7 EGP ' + orderTotal(o) + ' \u00b7 ' + String(where).trim();
+  }
+  function alertPhonesPos(o) {
+    tgSend('\ud83e\uddfe New POS order ' + o.id + '\n' + tgSummary(o) + (o.paid ? ' \u00b7 Paid' : '') + '\nhttps://margreeta.com/pos/#kitchen');
+  }
+  function alertDeclined(o) {
+    tgSend('\u274c Declined ' + (o.channel === 'website' ? 'website' : 'POS') + ' order ' + o.id + '\n' + tgSummary(o) + (o.paid ? ' \u00b7 was paid' : '') + '\nCall the customer: number is on the order in the POS');
   }
   function newWebsiteOrder(o) {
     Store.webAlerts = (Store.webAlerts || []).concat([o.id]); emit(); chime();
@@ -838,7 +845,7 @@
     var ready = all.filter(function (o) { return o.status === 'ready'; }).sort(function (a, b) { return a.readyAt - b.readyAt; });
     var declineAsk = useState(null);
     function decline(o) {
-      var n = clone(o); n.status = 'void'; n.declined = true; n.declinedAt = Date.now(); saveOrder(n); declineAsk[1](null);
+      var n = clone(o); n.status = 'void'; n.declined = true; n.declinedAt = Date.now(); saveOrder(n); alertDeclined(o); declineAsk[1](null);
       toast(orderName(o) + ' declined' + (o.phone ? '. Call the customer: ' + o.phone : ''));
     }
     function ticket(o, isReady) {
