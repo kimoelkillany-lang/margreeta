@@ -160,7 +160,7 @@
   function channelText(o) { return source(Object.assign({}, o, { customer: '' })); }
   function clock(ts) { var d = new Date(ts); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
   // The middle size is saved as 'Medium' (so past orders and dough stock stay correct) but shown to staff as 'Small'.
-  var SIZE_LABEL = { Medium: 'Small' };
+  var SIZE_LABEL = { Medium: 'Small', NutellaSmall: 'Small Nutella' };
   function sizeName(s) { return SIZE_LABEL[s] || s; }
   function sizeShort(s) { return s === 'Regular' ? 'Reg' : sizeName(s); }
   function fromPrice(m) { return m.prices.filter(function (p) { return p != null; })[0]; }
@@ -282,10 +282,12 @@
   }
   /* ------------------------------------------------------------------ dough stock (menu/dough: { Mini, Medium, Regular }) */
   // Mini size is no longer sold, so there is no Mini dough to track (past Mini orders still show in reports).
-  var DOUGH_SIZES = ['Medium', 'Regular'], DOUGH_LOW = 5;
+  // Small Nutella Star has its own dough balls (NutellaSmall); Large Nutella Star uses Regular dough like the pizzas.
+  var DOUGH_SIZES = ['Medium', 'Regular', 'NutellaSmall'], DOUGH_LOW = 5;
+  function doughKey(l) { return l.itemId === 'nutella-star' && l.size === 'Medium' ? 'NutellaSmall' : l.size; }
   function doughLeft(size) { return Store.dough && Store.dough[size] != null ? Number(Store.dough[size]) : null; }
   // Pizzas in an order by dough size (voided lines and drinks don't use dough).
-  function doughOf(o) { var u = {}; (o.lines || []).forEach(function (l) { if (l.state === 'void' || !isPizza(l) || DOUGH_SIZES.indexOf(l.size) < 0) return; u[l.size] = (u[l.size] || 0) + l.qty; }); return u; }
+  function doughOf(o) { var u = {}; (o.lines || []).forEach(function (l) { var k = doughKey(l); if (l.state === 'void' || !isPizza(l) || DOUGH_SIZES.indexOf(k) < 0) return; u[k] = (u[k] || 0) + l.qty; }); return u; }
   // Change stock by a delta per size. Uses Firestore's atomic increment, so two tablets can't overwrite each other.
   function changeDough(delta) {
     var keys = Object.keys(delta).filter(function (k) { return delta[k]; }); if (!keys.length) return;
