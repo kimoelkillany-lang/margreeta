@@ -239,6 +239,8 @@
     Store.dough = null;
     Store.unsub.push(db.doc('menu/dough').onSnapshot(function (s) { Store.dough = s.exists ? s.data() : null; emit(); }, function () {}));
     Store.doughWaste = {};
+    Store.doughLogDay = dayKey(); Store.doughLog = [];
+    Store.unsub.push(db.doc('menu/dough-log-' + Store.doughLogDay).onSnapshot(function (s) { Store.doughLog = (s.exists && s.data().e) || []; emit(); }, function () {}));
     Store.unsub.push(db.doc('menu/dough-waste').onSnapshot(function (s) { Store.doughWaste = s.exists ? s.data() : {}; emit(); }, function () {}));
   }
   /* Load an older month (before the live window) for the Month report. */
@@ -259,7 +261,7 @@
       items: (o.lines || []).filter(function (l) { return l.state !== 'void'; }).map(function (l) { return { name: l.name, size: l.size || '', qty: l.qty, unit: l.unit }; }) };
   }
   function saveOrder(o) {
-    o = clone(o); o.updatedAt = Date.now(); Store.loyaltyVer++;
+    o = settleDough(clone(o)); o.updatedAt = Date.now(); Store.loyaltyVer++;
     if (Store.db) { var bucket = o.createdAt >= Store.since ? 'live' : 'older'; Store[bucket] = Object.assign({}, Store[bucket]); Store[bucket][o.id] = o; }
     var next = Object.assign({}, Store.orders); next[o.id] = o; Store.orders = next; emit();
     // The sales copy is written separately, so an order always saves even if the sales copy can't be (it is caught up on the next sign-in).
@@ -268,6 +270,7 @@
     lsSet('mg-pos-orders', Store.orders); return Promise.resolve();
   }
   function deleteAll() {
+    Object.keys(Store.orders).forEach(function (id) { var o = Store.orders[id]; if (o.doughUsed) claimDough(id, {}, o.doughUsed, 'return', 'returned (test orders cleared)'); });
     var ids = Object.keys(Store.orders); Store.orders = {}; Store.live = {}; Store.older = {}; emit();
     if (Store.db) {
       var db = Store.db;
@@ -282,15 +285,26 @@
   }
   /* ------------------------------------------------------------------ dough stock (menu/dough: { Mini, Medium, Regular }) */
   // Mini size is no longer sold, so there is no Mini dough to track (past Mini orders still show in reports).
-  // Small Nutella Star has its own dough balls (NutellaSmall); Large Nutella Star uses Regular dough like the pizzas.
+  // Nutella Star: the Small one has its own dough balls (NutellaSmall); the Large one is made from a Small pizza ball (Medium).
   var DOUGH_SIZES = ['Medium', 'Regular', 'NutellaSmall'], DOUGH_LOW = 5;
-  function doughKey(l) { return l.itemId === 'nutella-star' && l.size === 'Medium' ? 'NutellaSmall' : l.size; }
+  function doughKey(l) { return l.itemId === 'nutella-star' ? (l.size === 'Medium' ? 'NutellaSmall' : 'Medium') : l.size; }
   function doughLeft(size) { return Store.dough && Store.dough[size] != null ? Number(Store.dough[size]) : null; }
   // Pizzas in an order by dough size (voided lines and drinks don't use dough).
   function doughOf(o) { var u = {}; (o.lines || []).forEach(function (l) { var k = doughKey(l); if (l.state === 'void' || !isPizza(l) || DOUGH_SIZES.indexOf(k) < 0) return; u[k] = (u[k] || 0) + l.qty; }); return u; }
   // Change stock by a delta per size. Uses Firestore's atomic increment, so two tablets can't overwrite each other.
-  function changeDough(delta) {
+  // Dough history: every change is added to menu/dough-log-YYYY-MM-DD as { e: [{ t, size, d, why, order, by, set }] }.
+  function logDough(delta, why, order, setTo) {
+    var t = Date.now(), entries = Object.keys(delta).filter(function (k) { return delta[k] || setTo != null; }).map(function (k) {
+      var e = { t: t, size: k, d: delta[k], why: why || '', by: Store.who || '', r: Math.random().toString(36).slice(2, 7) };
+      if (order) e.order = order; if (setTo != null) e.set = setTo; return e;
+    });
+    if (!entries.length) return;
+    var key = dayKey(t); if (Store.doughLogDay === key) { Store.doughLog = (Store.doughLog || []).concat(entries); emit(); }
+    if (Store.db) Store.db.doc('menu/dough-log-' + key).set({ e: firebase.firestore.FieldValue.arrayUnion.apply(null, entries) }, { merge: true }).catch(function () {});
+  }
+  function changeDough(delta, why, order) {
     var keys = Object.keys(delta).filter(function (k) { return delta[k]; }); if (!keys.length) return;
+    logDough(delta, why, order);
     var d = Object.assign({ Mini: 0, Medium: 0, Regular: 0 }, Store.dough); keys.forEach(function (k) { d[k] = Number(d[k] || 0) + delta[k]; });
     Store.dough = d; emit();
     if (Store.db) { var patch = { updatedAt: Date.now() }; keys.forEach(function (k) { patch[k] = firebase.firestore.FieldValue.increment(delta[k]); }); Store.db.doc('menu/dough').set(patch, { merge: true }).catch(function () { toast('Could not update the dough stock.'); }); }
@@ -308,8 +322,8 @@
       var kinds = (Store.doughWaste[k] || {}).kinds || {}; return a + DOUGH_SIZES.reduce(function (b, size) { return b + (Number(kinds[size + '-' + kind]) || 0); }, 0);
     }, 0);
   }
-  function wasteDough(size, n, kind) {
-    var a = {}; a[size] = -n; changeDough(a);
+  function wasteDough(size, n, kind, alreadyTaken, order) {
+    var a = {}; a[size] = -n; if (!alreadyTaken) changeDough(a, 'wasted' + (kind ? ' (' + (WASTE_KINDS.filter(function (k) { return k[0] === kind; })[0] || ['', kind])[1].toLowerCase() + ')' : ''), order);
     var key = dayKey(), w = Object.assign({}, Store.doughWaste); w[key] = Object.assign({}, w[key]); w[key][size] = Number(w[key][size] || 0) + n;
     if (kind) { w[key].kinds = Object.assign({}, w[key].kinds); w[key].kinds[size + '-' + kind] = Number(w[key].kinds[size + '-' + kind] || 0) + n; }
     Store.doughWaste = w; emit();
@@ -317,20 +331,56 @@
     else lsSet('mg-pos-dough-waste', w);
   }
   function setDough(size, n) {
+    var before = doughLeft(size), dd = {}; dd[size] = before == null ? n : n - before; logDough(dd, 'stock set', null, n);
     var d = Object.assign({ Mini: 0, Medium: 0, Regular: 0 }, Store.dough); d[size] = n; Store.dough = d; emit();
     if (Store.db) { var patch = { updatedAt: Date.now() }; patch[size] = n; Store.db.doc('menu/dough').set(patch, { merge: true }).catch(function () { toast('Could not update the dough stock.'); }); }
     else lsSet('mg-pos-dough', d);
   }
   // Called when the kitchen bumps an order (pizza made) and when payment is taken, whichever comes first.
-  // The order remembers what it already used (doughUsed), so dough is never taken twice; pizzas added later are taken then.
-  function takeDough(o) {
-    if (!Store.dough) return o;
-    var u = doughOf(o), used = o.doughUsed || {}, neg = {}, more = false;
-    Object.keys(u).forEach(function (k) { var extra = u[k] - (Number(used[k]) || 0); if (extra > 0) { neg[k] = -extra; more = true; } });
+  // What an order has taken is kept in menu/claim-<order id> and checked on the server in a transaction, so two tablets
+  // acting on the same order at the same moment can never take its dough twice. o.doughUsed mirrors it on the order.
+  function takeDough(o, why) {
+    var need = doughOf(o), used = o.doughUsed || {}, next = Object.assign({}, used), more = false;
+    Object.keys(need).forEach(function (k) { if (need[k] > (Number(used[k]) || 0)) { next[k] = need[k]; more = true; } });
     if (!more) return o;
-    var now = Object.assign({}, used); Object.keys(neg).forEach(function (k) { now[k] = (Number(now[k]) || 0) - neg[k]; });
-    o.doughUsed = now; changeDough(neg); return o;
+    o.doughUsed = next; claimDough(o.id, need, used, 'take', why || 'order'); return o;
   }
+  // Move what an order has taken to target: 'take' only raises it (dough leaves the stock), 'return' only lowers it (dough goes back).
+  function claimDough(id, target, prevUsed, mode, why) {
+    function plan(claimed) {
+      var next = Object.assign({}, claimed), delta = {}, any = false;
+      DOUGH_SIZES.concat(Object.keys(claimed), Object.keys(target)).forEach(function (k) {
+        var c = Number(claimed[k]) || 0, t = Number(target[k]) || 0, v = mode === 'take' ? Math.max(c, t) : Math.min(c, t);
+        if (v !== c) { delta[k] = c - v; next[k] = v; any = true; }
+      });
+      return { next: next, delta: delta, any: any };
+    }
+    if (!Store.db) { var p0 = plan(prevUsed || {}); if (p0.any) changeDough(p0.delta, why, id); return; }
+    var db = Store.db, cref = db.doc('menu/claim-' + id), dref = db.doc('menu/dough');
+    db.runTransaction(function (tx) {
+      return tx.get(cref).then(function (c) {
+        var p = plan(c.exists ? c.data() : (prevUsed || {}));
+        tx.set(cref, p.next);
+        if (p.any) { var patch = { updatedAt: Date.now() }; Object.keys(p.delta).forEach(function (k) { patch[k] = firebase.firestore.FieldValue.increment(p.delta[k]); }); tx.set(dref, patch, { merge: true }); }
+        return p;
+      });
+    }).then(function (p) { if (p.any) logDough(p.delta, why, id); })
+      .catch(function () { // offline: take/return on this tablet now; it syncs when back online
+        var p = plan(prevUsed || {}); cref.set(p.next).catch(function () {}); if (p.any) changeDough(p.delta, why, id);
+      });
+  }
+  // On every save: dough of a voided or declined order, or of voided items, goes back to the stock, even if the kitchen
+  // already bumped it. A void means the order was entered by mistake; pizzas really thrown away are logged with the waste button.
+  function settleDough(o) {
+    var used = o.doughUsed; if (!used || !Object.keys(used).some(function (k) { return used[k] > 0; })) return o;
+    var target = o.status === 'void' ? {} : doughOf(o), back = false, next = Object.assign({}, used);
+    Object.keys(used).forEach(function (k) { var t = Number(target[k]) || 0; if (used[k] > t) { next[k] = t; back = true; } });
+    if (!back) return o;
+    claimDough(o.id, target, used, 'return', o.status === 'void' ? (o.declined ? 'returned (order declined)' : 'returned (order voided)') : 'returned (item voided)');
+    o.doughUsed = next; return o;
+  }
+
+
 
   // One-time "back on" for an item, done by the first staff device online after an update. The done-marker lives in
   // its own doc (menu/restores) so later sold-out taps, which rewrite menu/state, can't make it run again.
@@ -522,6 +572,30 @@
           h(M.Button, { variant: 'danger', size: 'lg', disabled: !n || !kind[0], onClick: function () { wasteDough(props.size, n, kind[0]); toast(n + ' ' + sizeName(props.size) + ' wasted (' + WASTE_KINDS.filter(function (k) { return k[0] === kind[0]; })[0][1].toLowerCase() + ')'); props.onClose(); } },
             !kind[0] ? 'Pick what was wasted' : 'Waste ' + (n || '') + (now != null && n ? ' · stock ' + now + ' → ' + (now - n) : '')))));
   }
+  // Dough history for one size: today's changes live, or yesterday's on request. Newest first.
+  function DoughHistory(props) {
+    var S = useStore(), day = useState(0), other = useState(null);
+    useEffect(function () {
+      if (!day[0] || !Store.db) { other[1](null); return; }
+      other[1]('loading'); Store.db.doc('menu/dough-log-' + dayKey(Date.now() - day[0] * 864e5)).get().then(function (s) { other[1]((s.exists && s.data().e) || []); }).catch(function () { other[1]([]); });
+    }, [day[0]]);
+    var list = day[0] ? (Array.isArray(other[0]) ? other[0] : []) : (S.doughLog || []);
+    list = list.filter(function (e) { return e.size === props.size; }).sort(function (a, b) { return b.t - a.t; });
+    function sign(d) { return d > 0 ? '+' + d : d < 0 ? '\u2212' + (-d) : '0'; }
+    return h('div', { className: 'sheet-sec dough-hist' },
+      h('div', { className: 'dough-hist-head' }, h('span', { className: 'sticker' }, 'History'),
+        h('div', { className: 'ps-seg', role: 'radiogroup', 'aria-label': 'Day' }, ['Today', 'Yesterday'].map(function (l, i) {
+          return h('button', { key: l, type: 'button', role: 'radio', 'aria-checked': day[0] === i, className: 'chip ps-press' + (day[0] === i ? ' on' : ''), onClick: function () { day[1](i); } }, l); }))),
+      other[0] === 'loading' && day[0] ? h('div', { className: 'meta' }, 'Loading\u2026') :
+      !list.length ? h('div', { className: 'meta' }, 'No changes ' + (day[0] ? 'yesterday' : 'yet today') + '.') :
+      h('ul', { className: 'dough-hist-list' }, list.slice(0, 60).map(function (e) {
+        return h('li', { key: e.t + e.r + e.size, className: 'dough-hist-row' },
+          h('span', { className: 'meta dh-time' }, clock(e.t)),
+          h('span', { className: 'dh-d ' + (e.d < 0 ? 'neg' : 'pos') }, e.set != null ? '= ' + e.set : sign(e.d)),
+          h('span', { className: 'body dh-why' }, (e.set != null ? 'Stock set (' + sign(e.d) + ')' : e.why.charAt(0).toUpperCase() + e.why.slice(1)) + (e.order ? ' \u00b7 ' + e.order : '')),
+          h('span', { className: 'meta dh-by' }, e.by || ''));
+      })));
+  }
   function DoughSheet(props) {
     var v = useState(''), n = Number(v[0] || 0), now = doughLeft(props.size);
     useEffect(function () { var f = function (e) { if (e.key === 'Escape') props.onClose(); }; window.addEventListener('keydown', f); return function () { window.removeEventListener('keydown', f); }; }, []);
@@ -533,8 +607,9 @@
           h('button', { className: 'close ps-press', onClick: props.onClose, 'aria-label': 'Close' }, h(M.Icon, { name: 'x', large: true }))),
         h('div', { className: 'sheet-sec' }, h(M.Keypad, { mode: 'qty', value: v[0], onChange: v[1], label: 'Dough balls', quick: [10, 20, 30] })),
         h('div', { className: 'sheet-foot dough-actions' },
-          h(M.Button, { variant: 'send', size: 'lg', disabled: !n, onClick: function () { var a = {}; a[props.size] = n; changeDough(a); toast('Added ' + n + ' ' + sizeName(props.size) + ' dough'); props.onClose(); } }, 'Add ' + (n || '') + ' to stock'),
-          h(M.Button, { size: 'lg', disabled: v[0] === '', onClick: function () { setDough(props.size, n); toast(sizeName(props.size) + ' dough set to ' + n); props.onClose(); } }, 'Set stock to ' + (v[0] === '' ? '…' : n)))));
+          h(M.Button, { variant: 'send', size: 'lg', disabled: !n, onClick: function () { var a = {}; a[props.size] = n; changeDough(a, 'added'); toast('Added ' + n + ' ' + sizeName(props.size) + ' dough'); props.onClose(); } }, 'Add ' + (n || '') + ' to stock'),
+          h(M.Button, { size: 'lg', disabled: v[0] === '', onClick: function () { setDough(props.size, n); toast(sizeName(props.size) + ' dough set to ' + n); props.onClose(); } }, 'Set stock to ' + (v[0] === '' ? '…' : n))),
+        h(DoughHistory, { size: props.size })));
   }
   // Sound for the alarm. Browsers only allow sound after the first tap, so the audio is unlocked on any tap.
   var audioCtx = null;
@@ -687,11 +762,11 @@
     }
     function charge() { if (!validate()) return; var o = buildOrder(false); if (!draft.id) set({ id: o.id }); pay[1](o); }
     function onPayLater(d) {
-      var o = takeDough(applyDiscount(buildOrder(true), d)); // sent to the kitchen now, so the dough is used now
+      var o = takeDough(applyDiscount(buildOrder(true), d), 'pay later'); // sent to the kitchen now, so the dough is used now
       o.payLater = true; o.payLaterAt = Date.now(); saveOrder(o); if (!existing) alertPhonesPos(o);
     }
     function onPaid(res, d) {
-      var o = takeDough(applyDiscount(buildOrder(true), d)); o.paid = true; o.paidAt = Date.now(); o.payment = res; if (res.method === 'charity') o.charity = true;
+      var o = takeDough(applyDiscount(buildOrder(true), d), 'paid'); o.paid = true; o.paidAt = Date.now(); o.payment = res; if (res.method === 'charity') o.charity = true;
       if (o.status === 'open') o.status = 'done';
       saveOrder(o); if (!existing) alertPhonesPos(o);
     }
@@ -774,13 +849,13 @@
       var newish = !isReady && since < 60;
       return h('div', { key: o.id, className: 'ticket-wrap' },
         h(M.KitchenTicket, { number: orderName(o), source: h(React.Fragment, null, (String(o.customer || '').trim() ? o.id + ' · ' : '') + channelText(o), o.phone ? h('a', { className: 'ticket-phone', href: 'tel:' + o.phone, onClick: function (e) { e.stopPropagation(); } }, '📞 ' + o.phone) : null), minutes: Math.floor(since / 60), seconds: Math.floor(since % 60), status: isReady ? 'ready' : newish ? 'new' : 'firing', items: items,
-          onBump: function () { var n = clone(o); if (isReady) { n.status = 'kitchen'; delete n.readyAt; } else { n.status = 'ready'; n.readyAt = Date.now(); takeDough(n); } saveOrder(n); } }),
+          onBump: function () { var n = clone(o); if (isReady) { n.status = 'kitchen'; delete n.readyAt; } else { n.status = 'ready'; n.readyAt = Date.now(); takeDough(n, 'bumped'); } saveOrder(n); } }),
         !isReady ? (declineAsk[0] === o.id
           ? h('div', { className: 'decline-ask' }, h('span', { className: 'meta' }, 'Decline ' + orderName(o) + '?'),
               h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { decline(o); } }, 'Yes, decline'),
               h(M.Button, { onClick: function () { declineAsk[1](null); } }, 'Keep'))
           : h('button', { className: 'link decline-btn', onClick: function () { declineAsk[1](o.id); } }, 'Decline order')) : null,
-        isReady ? h(M.Button, { variant: 'primary', block: true, onClick: function () { var n = clone(o); n.status = 'done'; n.doneAt = Date.now(); takeDough(n); saveOrder(n); toast(orderName(o) + (o.channel === 'delivery' ? ' out for delivery' : ' handed over')); } }, o.channel === 'delivery' ? 'Out for delivery' : 'Picked up') : null,
+        isReady ? h(M.Button, { variant: 'primary', block: true, onClick: function () { var n = clone(o); n.status = 'done'; n.doneAt = Date.now(); takeDough(n, 'picked up'); saveOrder(n); toast(orderName(o) + (o.channel === 'delivery' ? ' out for delivery' : ' handed over')); } }, o.channel === 'delivery' ? 'Out for delivery' : 'Picked up') : null,
         // Order price under every ticket, with whether it is paid (website delivery fee shown separately, as the customer pays it on delivery).
         h('div', { className: 'ticket-price' },
           h('span', { className: 'price ticket-total' }, o.charity ? 'Free' : egp(orderTotal(o))),
@@ -1001,7 +1076,7 @@
       moveDay[0] ? h(MoveDaySheet, { onClose: function () { moveDay[1](false); } }) : null,
       loyal[0] ? h(LoyaltySheet, { onClose: function () { loyal[1](false); } }) : null,
       settle[0] ? h(SettleSheet, { onClose: function () { settle[1](false); } }) : null,
-      paying[0] ? h(PaySheet, { order: paying[0], orderId: paying[0].id, sourceText: source(paying[0]), sentNote: '', onPaid: function (res, d) { var n = takeDough(applyDiscount(clone(paying[0]), d)); n.paid = true; n.paidAt = Date.now(); n.payment = res; if (res.method === 'charity') n.charity = true; if (n.status === 'open') n.status = 'done'; saveOrder(n); }, onClose: function () { paying[1](null); } }) : null);
+      paying[0] ? h(PaySheet, { order: paying[0], orderId: paying[0].id, sourceText: source(paying[0]), sentNote: '', onPaid: function (res, d) { var n = takeDough(applyDiscount(clone(paying[0]), d), 'paid'); n.paid = true; n.paidAt = Date.now(); n.payment = res; if (res.method === 'charity') n.charity = true; if (n.status === 'open') n.status = 'done'; saveOrder(n); }, onClose: function () { paying[1](null); } }) : null);
   }
 
   /* ------------------------------------------------------------------ move orders to another day */
@@ -1351,7 +1426,7 @@
     if (st[0] === 'checking') return h(Shell);
     if (st[0] === 'out') return h(Login, { message: msg[0] });
     if (st[0] === 'partner') { window.__posStaff = false; return h(PartnerView, { user: user[0], onSignOut: function () { msg[1](''); FB.auth.signOut(); } }); }
-    ROLE.cashier = isCashierEmail(user[0]); window.__posStaff = true;
+    ROLE.cashier = isCashierEmail(user[0]); window.__posStaff = true; Store.who = ROLE.cashier ? 'Truck' : 'Owner';
     return h(App, { user: user[0], onSignOut: function () { msg[1](''); FB.auth.signOut(); } });
   }
 
