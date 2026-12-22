@@ -81,7 +81,12 @@
   function grossTotal(o) { return (o.lines || []).reduce(function (a, l) { return a + lineTotal(l); }, 0); }
   // Website promo codes (LOYAL10/LOYAL20) arrive as an order-level discount.
   function loyaltyAmt(o) { return o.loyaltyFree ? Number(o.loyaltyFree.amount) || 0 : 0; }
-  function orderTotal(o) { return Math.max(0, grossTotal(o) - (Number(o.discount) || 0) - loyaltyAmt(o)); }
+  // Cafe orders: 12% service fee on top of the total after discounts. Saved on the order (servicePct) when it is made,
+  // so orders from before this rule, and other channels, never change.
+  var SERVICE_PCT = { cafe: 12 };
+  function serviceFor(base, pct) { return pct ? Math.round(Math.max(0, base) * pct / 100) : 0; }
+  function serviceAmt(o) { return serviceFor(grossTotal(o) - (Number(o.discount) || 0) - loyaltyAmt(o), Number(o.servicePct) || 0); }
+  function orderTotal(o) { var base = Math.max(0, grossTotal(o) - (Number(o.discount) || 0) - loyaltyAmt(o)); return base + serviceFor(base, Number(o.servicePct) || 0); }
   // Checkout discounts (Take payment): none, 10%, 15% or 20% of the items. Website promo codes (LOYAL10/LOYAL20) map onto the same choices.
   var DISCOUNTS = [0, 10, 15, 20];
   function promoPct(code) { var m = /(\d+)$/.exec(code || ''); return m ? Number(m[1]) : 0; }
@@ -340,7 +345,10 @@
   // What an order has taken is kept in menu/claim-<order id> and checked on the server in a transaction, so two tablets
   // acting on the same order at the same moment can never take its dough twice. o.doughUsed mirrors it on the order.
   function takeDough(o, why) {
+    if (!Store.dough) return o; // dough stock never set up: nothing to count
+    // Only sizes whose stock has been set are counted (a box still showing "tap to set" is left alone, never pushed below zero).
     var need = doughOf(o), used = o.doughUsed || {}, next = Object.assign({}, used), more = false;
+    Object.keys(need).forEach(function (k) { if (doughLeft(k) == null) delete need[k]; });
     Object.keys(need).forEach(function (k) { if (need[k] > (Number(used[k]) || 0)) { next[k] = need[k]; more = true; } });
     if (!more) return o;
     o.doughUsed = next; claimDough(o.id, need, used, 'take', why || 'order'); return o;
@@ -466,7 +474,7 @@
     var loy = useLoyalty(props.order.phone, props.order.id), pre = props.order.loyaltyFree, nFree = freeCountFor(loy, pizzasIn(props.order)), cheap = nFree ? cheapestPizzas(props.order, nFree) : null;
     var canFree = !!cheap, useFree = useState(null);
     var freeObj = charity ? null : pre ? pre : (canFree && useFree[0] !== false ? cheap : null), free = freeObj ? Number(freeObj.amount) || 0 : 0;
-    var discount = charity ? gross : discountFor(gross - free, pct[0]), total = gross - free - discount;
+    var discount = charity ? gross : discountFor(gross - free, pct[0]), svcPct = Number(props.order.servicePct) || 0, service = serviceFor(gross - free - discount, svcPct), total = gross - free - discount + service;
     var counts = !charity && loy, earnedNow = counts ? Math.floor((loy.counted + Math.max(0, pizzasIn(props.order) - (freeObj ? freeObj.count || 1 : 0))) / LOYALTY_EVERY) - loy.redeemed - (freeObj ? freeObj.count || 1 : 0) > 0 : false;
     // While this payment screen is open, the out-of-dough alarm waits so it doesn't cover the change due.
     useEffect(function () { Store.payOpen++; emit(); return function () { Store.payOpen--; emit(); }; }, []);
@@ -518,7 +526,7 @@
                 onClick: function () { useFree[1](freeObj ? false : true); } },
               h('span', null, (freeObj ? '✔ ' : '') + '🎁 ' + ((freeObj || cheap).count > 1 ? (freeObj || cheap).count + ' free pizzas' : 'Free pizza') + ' (8th pizza)'),
               h('span', { className: 'meta' }, (freeObj || cheap).item + ((freeObj || cheap).size ? ' ' + sizeShort((freeObj || cheap).size) : '') + ' −' + fmt((freeObj || cheap).amount) + (pre ? ' · already applied' : ''))) : null,
-            h(M.OrderTotals, { subtotal: gross, discount: discount + free, discountLabel: charity ? 'Charity (free)' : free && discount ? 'Free pizza (8th) + ' + discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }) : free ? 'Free pizza (8th pizza)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), total: total }),
+            h(M.OrderTotals, { subtotal: gross, discount: discount + free, discountLabel: charity ? 'Charity (free)' : free && discount ? 'Free pizza (8th) + ' + discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }) : free ? 'Free pizza (8th pizza)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), service: svcPct ? service : null, serviceLabel: 'Cafe service ' + svcPct + '%', total: total }),
             h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Payment method' }, [['cash', 'Cash'], ['instapay', 'InstaPay']].concat(props.onPayLater ? [['later', 'Pay later']] : []).concat([['charity', 'Charity']]).map(function (m) {
               return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
             })),
@@ -732,7 +740,7 @@
     var railRef = useRef(null);
     // Whole menu on one screen (no category tabs): one row per country, then drinks.
     var qtyOf = {}; draft.lines.forEach(function (l) { if (l.state !== 'void') qtyOf[l.itemId] = (qtyOf[l.itemId] || 0) + l.qty; });
-    var total = orderTotal(draft);
+    var svcPct = SERVICE_PCT[draft.channel] || 0, total = orderTotal(Object.assign({}, draft, { servicePct: svcPct }));
     var unsent = draft.lines.filter(function (l) { return l.state === 'new'; }).length;
     var existing = draft.id ? S.orders[draft.id] : null;
     var loy = useLoyalty(draft.phone, draft.id);
@@ -756,6 +764,7 @@
     function buildOrder(sendNow) {
       var now = Date.now(), base = existing ? clone(existing) : { id: draft.id || ('MG-' + uid(6)), createdAt: now, status: 'open', paid: false };
       ['channel', 'customer', 'phone', 'compound', 'unit'].forEach(function (k) { base[k] = draft[k]; });
+      if (SERVICE_PCT[draft.channel]) base.servicePct = SERVICE_PCT[draft.channel]; else delete base.servicePct;
       var hasNew = draft.lines.some(function (l) { return l.state === 'new'; });
       base.lines = draft.lines.map(function (l) { return sendNow && l.state === 'new' ? Object.assign({}, l, { state: 'sent', firedAt: now }) : l; });
       if (sendNow && hasNew) { var keep = existing && existing.status === 'kitchen' && existing.firedAt; base.firedAt = keep || now; base.status = 'kitchen'; }
@@ -824,7 +833,7 @@
           sel0.state === 'new' ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { set({ lines: draft.lines.filter(function (l) { return l.key !== sel[0]; }) }); sel[1](null); } }, 'Remove') :
             sel0.state !== 'void' && !ROLE.cashier ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { changeSel(function (l) { l.state = 'void'; return l; }); sel[1](null); toast(sel0.name + ' voided'); } }, 'Void') : null) : null,
         h('div', { className: 'rail-foot' },
-          h(M.OrderTotals, { subtotal: grossTotal(draft), discount: draft.discount || 0, discountLabel: discountLabel(draft), total: total }),
+          h(M.OrderTotals, { subtotal: grossTotal(draft), discount: draft.discount || 0, discountLabel: discountLabel(draft), service: svcPct ? serviceAmt(Object.assign({}, draft, { servicePct: svcPct })) : null, serviceLabel: 'Cafe service ' + svcPct + '%', total: total }),
           err[0] ? h('div', { className: 'meta', role: 'alert', style: { color: 'var(--red-ink)' } }, err[0]) : null,
           h('div', { className: 'foot-btns' },
             existing && existing.paid ? h(M.Button, { size: 'lg', onClick: function () { setDraft(emptyDraft()); } }, 'Done') :
@@ -867,6 +876,7 @@
         h('div', { className: 'ticket-price' },
           h('span', { className: 'price ticket-total' }, o.charity ? 'Free' : egp(orderTotal(o))),
           Number(o.deliveryFee) > 0 && !o.charity ? h('span', { className: 'meta ticket-fee' }, '+ ' + egp(Number(o.deliveryFee)) + ' delivery') : null,
+          serviceAmt(o) > 0 ? h('span', { className: 'meta ticket-fee' }, 'incl. ' + egp(serviceAmt(o)) + ' cafe service') : null,
           h('span', { className: 'sticker ' + (o.paid && !o.charity ? 'ticket-paid' : 'unpaid') }, o.charity ? 'CHARITY' : o.paid ? 'PAID · ' + (PAY_LABEL[(o.payment && o.payment.method) || 'cash'] || 'Cash').toUpperCase() : o.payLater ? 'PAY LATER' : 'NOT PAID YET')));
     }
     return h('div', { className: 'kitchen' },
@@ -1056,6 +1066,7 @@
           isOpen ? h('div', { className: 'orow-detail' },
             h('ul', { className: 'body o-lines' }, (o.lines || []).map(function (l) { return h('li', { key: l.key, style: l.state === 'void' ? { textDecoration: 'line-through', color: 'var(--ink-muted)' } : null }, l.qty + '× ' + l.name + ' · ' + sizeName(l.size) + (l.extras.length ? ' · ' + l.extras.map(function (e) { return e[0]; }).join(', ') : '') + (l.note ? ' — “' + l.note + '”' : '') + '  ' + fmt(l.unit * l.qty)); })),
             o.phone ? h('div', { className: 'meta' }, 'Phone: ' + o.phone) : null,
+            serviceAmt(o) > 0 ? h('div', { className: 'meta' }, 'Cafe service ' + o.servicePct + '% · +' + egp(serviceAmt(o))) : null,
             o.loyaltyFree ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, '🎁 ' + freeLabel(o.loyaltyFree) + ' −' + egp(o.loyaltyFree.amount)) : null,
             o.charity ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, 'Charity pizza · free · value ' + egp(grossTotal(o))) :
             o.discount ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, discountLabel(o) + ' · −' + egp(o.discount) + ' (items ' + egp(grossTotal(o)) + ')') : null,
