@@ -31,7 +31,8 @@ const EXTRAS = [
   { key: 'extraParmesan', icon: 'parmesan', en: 'Extra parmesan', ar: 'بارميزان إضافي', price: 35 },
   { key: 'extraOliveOil', icon: 'olive', en: 'Extra olive oil', ar: 'زيت زيتون إضافي', price: 20 },
   { key: 'extraMushroom', icon: 'mushroom', en: 'Extra mushroom', ar: 'فطر إضافي', price: 30 },
-  { key: 'chiliFlakes', icon: 'chili', en: 'Chili flakes', ar: 'رقائق الفلفل الحار', price: 15 }
+  { key: 'chiliFlakes', icon: 'chili', en: 'Chili flakes', ar: 'رقائق الفلفل الحار', price: 15 },
+  { key: 'extraVeggies', icon: 'pepper', en: 'Vegetables (onion · green pepper)', ar: 'خضار (بصل · فلفل أخضر)', price: 30 }
 ];
 function ExtrasDropdown({ extrasList, selectedExtras, onToggle, lang, t }) {
   const { getIngredientIcon } = window.MargreetaDesignSystem_35c101;

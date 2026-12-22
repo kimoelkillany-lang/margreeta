@@ -42,7 +42,7 @@
     { id: 'egypt', stop: '03', label: 'Egypt' }, { id: 'nutella', stop: '04', label: 'Nutella World' }, { id: 'drinks', label: 'Drinks' }
   ];
   var SIZES = ['Mini', 'Medium', 'Regular'];
-  var MAKE_IT_YOURS = [['Buffalo mozzarella', 30], ['Parmesan', 35], ['Mushroom', 30], ['Olive oil', 20], ['Chili flakes', 15]];
+  var MAKE_IT_YOURS = [['Buffalo mozzarella', 30], ['Parmesan', 35], ['Mushroom', 30], ['Olive oil', 20], ['Chili flakes', 15], ['Vegetables', 30]];
   var NUTELLA_TOPS = [['Nuts', 45], ['Marshmallows', 45], ["M&M's", 45]];
   var MENU = [
     { id: 'margherita', cat: 'italy', name: 'Margherita', ar: 'مارجريتا', prices: [null, 160, 260], extra: ['Extra basil', 15], desc: 'Tomato sauce · Parmesan · Buffalo mozzarella · Fresh basil · Extra virgin olive oil' },
