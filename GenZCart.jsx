@@ -61,8 +61,12 @@ const alertPhones = (order) => {
     const where = order.fulfillment === 'delivery' ? 'Delivery ' + (order.compound || '') : 'Pickup ' + (order.pickupTime || '');
     const text = '\ud83c\udf55 New website order ' + order.id + '\n' + n + (n === 1 ? ' item' : ' items') + ' \u00b7 EGP ' + order.total + ' \u00b7 ' + where.trim() + '\nhttps://margreeta.com/pos/#kitchen';
     // Form body + no-cors: the browser sends it straight away, no CORS check needed (we don't read the reply).
-    TG_CHAT_IDS.forEach(chat_id => fetch('https://api.telegram.org/bot' + TG_BOT_TOKEN + '/sendMessage', { method: 'POST', mode: 'no-cors', keepalive: true,
-      body: new URLSearchParams({ chat_id, text, disable_web_page_preview: 'true' }) }).catch(() => {}));
+    // Each group is sent on its own and retried up to 3 times (2s, 5s) if the customer's connection drops,
+    // so a failed send to one group (e.g. the tablet's) never goes missing silently.
+    const send = (chat_id, tries) => fetch('https://api.telegram.org/bot' + TG_BOT_TOKEN + '/sendMessage', { method: 'POST', mode: 'no-cors', keepalive: true,
+      body: new URLSearchParams({ chat_id, text, disable_web_page_preview: 'true' }) })
+      .catch(() => { if (tries < 3) setTimeout(() => send(chat_id, tries + 1), tries === 1 ? 2000 : 5000); });
+    TG_CHAT_IDS.slice().reverse().forEach(chat_id => send(chat_id, 1)); // tablet group first
   } catch (e) {}
 };
 
