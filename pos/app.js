@@ -203,7 +203,7 @@
   var Store = { mode: 'connecting', orders: {}, soldOut: {}, dough: null, payOpen: 0, loyaltyVer: 0, db: null, subs: [], live: {}, older: {}, loaded: {}, since: 0, fromCache: true, unsub: [] };
   function emit() { Store.subs.forEach(function (f) { f(); }); }
   function useStore() { var s = useState(0); useEffect(function () { var f = function () { s[1](function (x) { return x + 1; }); }; Store.subs.push(f); return function () { Store.subs = Store.subs.filter(function (g) { return g !== f; }); }; }, []); return Store; }
-  function loadLocal() { Store.orders = lsGet('mg-pos-orders', {}); Store.soldOut = lsGet('mg-pos-soldout', {}); Store.dough = lsGet('mg-pos-dough', null); Store.doughWaste = lsGet('mg-pos-dough-waste', {}); }
+  function loadLocal() { Store.orders = lsGet('mg-pos-orders', {}); Store.soldOut = lsGet('mg-pos-soldout', {}); Store.dough = lsGet('mg-pos-dough', null); Store.doughWaste = lsGet('mg-pos-dough-waste', {}); Store.till = lsGet('mg-pos-till', { open: false }); }
   function goLocal() { stopStore(); Store.db = null; Store.mode = 'local'; loadLocal(); emit(); }
   function mergeOrders() { Store.orders = Object.assign({}, Store.older, Store.live); }
   function updateMode() { if (!Store.db) return; Store.mode = navigator.onLine && !Store.fromCache ? 'live' : 'offline'; }
@@ -247,6 +247,8 @@
     Store.doughWaste = {};
     Store.doughLogDay = dayKey(); Store.doughLog = [];
     Store.unsub.push(db.doc('menu/dough-log-' + Store.doughLogDay).onSnapshot(function (s) { Store.doughLog = (s.exists && s.data().e) || []; emit(); }, function () {}));
+    Store.till = null;
+    Store.unsub.push(db.doc('menu/till-current').onSnapshot(function (s) { Store.till = s.exists ? s.data() : { open: false }; emit(); }, function () {}));
     Store.unsub.push(db.doc('menu/dough-waste').onSnapshot(function (s) { Store.doughWaste = s.exists ? s.data() : {}; emit(); }, function () {}));
   }
   /* Load an older month (before the live window) for the Month report. */
@@ -1050,7 +1052,7 @@
           h('span', { className: 'title ps-up month-name' }, now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
       ROLE.cashier ? null : range[0] !== 'month' ? h('div', { className: 'ps-col', style: { gap: 'var(--space-4)' } },
         h(StatTiles, { tiles: range[0] === 'today' ? [['Orders today', t.orders.length], ['Paid today', egp(t.revenue)], ['Pizzas today', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] : [['Orders', t.orders.length], ['Paid', egp(t.revenue)], ['Pizzas', t.pizzas], ['Average order', t.paid.length ? egp(t.avg) : '—']] }),
-        h(StatTiles, { tiles: [[range[0] === 'today' ? 'Cash today' : 'Cash'].concat(byMethod('cash')), [range[0] === 'today' ? 'InstaPay today' : 'InstaPay'].concat(byMethod('instapay')), ['Not paid yet', egp(waiting.reduce(function (a, o) { return a + orderTotal(o); }, 0)), waiting.length + (waiting.length === 1 ? ' order' : ' orders')]] })) :
+        h(StatTiles, { tiles: [[range[0] === 'today' ? 'Cash today' : 'Cash'].concat(byMethod('cash')), [range[0] === 'today' ? 'InstaPay today' : 'InstaPay'].concat(byMethod('instapay')), ['Not paid yet', egp(waiting.reduce(function (a, o) { return a + orderTotal(o); }, 0)), waiting.length + (waiting.length === 1 ? ' order' : ' orders')]] }), h(TillHistory)) :
         h(MonthReport, { ym: ym[0], list: scoped, exportCsv: exportCsv, openDay: openDay, focus: function (id) { filt[1]('all'); open[1](id); setTimeout(function () { var el = document.getElementById('o-' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); } }),
       h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, range[0] === 'today' ? 'Today\'s orders' : range[0] === 'day' ? 'Orders on ' + dayText(dayD.getTime()) : 'All ' + MONTHS[ym[0][1]] + ' orders'),
         h('div', { className: 'filters', role: 'radiogroup', 'aria-label': 'Filter orders' }, [['all', 'All'], ['active', 'Active'], ['unpaid', 'Unpaid'], ['done', 'Done']].map(function (f) {
@@ -1308,6 +1310,7 @@
     var firing = Object.keys(S.orders).filter(function (k) { return S.orders[k].status === 'kitchen'; }).length;
     var ready = Object.keys(S.orders).filter(function (k) { return S.orders[k].status === 'ready'; }).length;
     function openInCounter(o) { draft[1]({ id: o.id, channel: o.channel, customer: o.customer || '', phone: o.phone || '', compound: o.compound || '', unit: o.unit || '', discount: o.discount || 0, discountPct: o.discountPct, promoCode: o.promoCode || '', lines: clone(o.lines || []) }); go('counter'); }
+    var tillOpen = useState(false), till = S.till;
     var mode = S.mode === 'live' ? ['Live · synced', 'ready'] : S.mode === 'offline' ? ['Offline · will sync', 'held'] : S.mode === 'local' ? ['This device only', 'held'] : ['Connecting…', 'neutral'];
     return h('div', { className: 'app', 'data-theme': view[0] === 'kitchen' ? 'dark' : 'light' },
       h('header', { className: 'bar' },
@@ -1318,12 +1321,205 @@
             return h('button', { key: v[0], className: 'view-btn ps-press', 'aria-current': view[0] === v[0] ? 'page' : undefined, onClick: function () { go(v[0]); } }, v[1], n ? h('span', { className: 'count' }, n) : null);
           })),
           h('div', { className: 'bar-right' },
+            till ? h('button', { className: 'view-btn ps-press till-btn' + (till.open ? ' is-open' : ' is-closed'), onClick: function () { tillOpen[1](true); }, 'aria-label': till.open ? 'Till open, tap to see or close it' : 'Till closed, tap to open it' }, till.open ? 'Till open' : 'Open till') : null,
             h(M.StatusBadge, { status: mode[1] }, mode[0]), h('span', { className: 'time-chip price' }, clock(now[0]))))),
       h('main', { className: 'main' },
         view[0] === 'counter' ? h(Counter, { draft: draft[0], setDraft: draft[1] }) : view[0] === 'kitchen' ? h(Kitchen) : h(Orders, { openInCounter: openInCounter, user: props.user, onSignOut: props.onSignOut })),
+      tillOpen[0] ? h(TillSheet, { onClose: function () { tillOpen[1](false); } }) : null,
       h(WebOrderAlert, { onOpen: function () { go('kitchen'); } }),
       h(DoughAlarm),
       h(Toast));
+  }
+
+  /* ------------------------------------------------------------------ cash drawer: open / close the till (shift) */
+  // One shared drawer for all devices. menu/till-current holds the open shift: opening cash, who opened it, and
+  // cash in / cash out moves. Closing counts the cash, compares it with what should be there, saves the report as
+  // menu/till-<id> and adds a line to menu/till-log-YYYY-MM (owner's history), then sends a short summary to Telegram.
+  var NOTES = [200, 100, 50, 20, 10, 5]; // coins and 1-pound notes go in "Coins / other"
+  function countTotal(c) { return NOTES.reduce(function (a, n) { return a + n * (Number(c && c[n]) || 0); }, 0) + (Number(c && c.other) || 0); }
+  function nOrders(n) { return n + (n === 1 ? ' order' : ' orders'); }
+  function payTime(o) { return o.payment && o.payment.settled ? (o.settledAt || o.paidAt) : o.paidAt; }
+  function tillReport(t, end) {
+    var from = t.openedAt, to = end || Date.now(), all = Object.keys(Store.orders).map(function (k) { return Store.orders[k]; });
+    function inShift(ts) { return ts && ts >= from && ts <= to; }
+    var paid = all.filter(function (o) { return o.paid && inShift(payTime(o)); });
+    function sum(l, f) { return l.reduce(function (a, o) { return a + (f ? f(o) : orderTotal(o)); }, 0); }
+    function by(m) { return paid.filter(function (o) { return !o.charity && ((o.payment && o.payment.method) || 'cash') === m; }); }
+    var cash = by('cash'), insta = by('instapay'), card = by('card'), charity = paid.filter(function (o) { return o.charity; });
+    var refunds = all.filter(function (o) { return o.status === 'void' && o.refund && inShift(o.voidedAt); });
+    var cashRefunds = refunds.filter(function (o) { return (o.refund.method || 'cash') === 'cash'; });
+    var moves = t.moves || [], cashIn = sum(moves.filter(function (m) { return m.type === 'in'; }), function (m) { return Number(m.amount) || 0; }),
+      cashOut = sum(moves.filter(function (m) { return m.type === 'out'; }), function (m) { return Number(m.amount) || 0; });
+    var made = all.filter(function (o) { return inShift(o.createdAt); });
+    var later = made.filter(function (o) { return live(o) && !o.paid && !o.charity; });
+    var voided = made.filter(function (o) { return o.status === 'void'; });
+    var opening = Number(t.opening) || 0, cashSales = sum(cash), refundCash = sum(cashRefunds, function (o) { return Number(o.refund.amount) || 0; });
+    return { from: from, to: to, opening: opening, cashSales: cashSales, cashOrders: cash.length, instaSales: sum(insta), instaOrders: insta.length,
+      cardSales: sum(card), cardOrders: card.length, charityOrders: charity.length, refundCash: refundCash, refunds: cashRefunds.length,
+      cashIn: cashIn, cashOut: cashOut, expected: opening + cashSales - refundCash + cashIn - cashOut,
+      sales: sum(cash) + sum(insta) + sum(card), orders: paid.length - charity.length,
+      discounts: sum(paid, function (o) { return o.charity ? 0 : (Number(o.discount) || 0) + loyaltyAmt(o); }),
+      service: sum(paid, function (o) { return serviceAmt(o); }),
+      laterOrders: later.length, laterAmount: sum(later), voided: voided.length };
+  }
+  function tillDoc(id) { return Store.db ? Store.db.doc('menu/' + id) : null; }
+  function tillSave(t) {
+    Store.till = t; emit();
+    var d = tillDoc('till-current'); if (d) return d.set(t).catch(function () { toast('Couldn\u2019t save the till. Check the connection.'); }); lsSet('mg-pos-till', t); return Promise.resolve();
+  }
+  function diffText(d) { return d === 0 ? 'Exact' : d > 0 ? 'Over ' + egp(d) : 'Short ' + egp(-d); }
+  function diffColor(d) { return d === 0 ? 'var(--basil)' : d > 0 ? 'var(--ink)' : 'var(--red-ink)'; }
+
+  // The cash drawer, drawn: one compartment per note. Type how many notes are in each; the drawer adds it up.
+  var NOTE_COLOR = { 200: ['#7d7a3a', '#c9c47a'], 100: ['#2f6f9e', '#8fc0e3'], 50: ['#9a4f2c', '#e0a27f'], 20: ['#2f7d4c', '#8fd1a5'], 10: ['#b23c5a', '#f0a0b4'], 5: ['#22818c', '#8fd3da'] };
+  function Banknote(props) {
+    var c = NOTE_COLOR[props.n];
+    return h('div', { className: 'note', style: { background: 'linear-gradient(135deg,' + c[1] + ' 0%,' + c[0] + ' 100%)', transform: props.tilt ? 'rotate(' + props.tilt + 'deg) translateY(' + (props.lift || 0) + 'px)' : null, animationDelay: props.delay ? props.delay + 'ms' : null } },
+      h('span', { className: 'note-n' }, props.n), h('span', { className: 'note-seal' }), h('span', { className: 'note-n note-n2' }, props.n));
+  }
+  function CashCount(props) {
+    var c = props.value || {};
+    function set(k, v) { var n = Object.assign({}, c); n[k] = String(v).replace(/[^\d]/g, '').slice(0, 4); props.onChange(n); }
+    return h('div', { className: 'cash-count' },
+      h('div', { className: 'drawer' },
+        NOTES.map(function (n) {
+          var q = Number(c[n]) || 0, shown = Math.min(q, 5), stack = [];
+          for (var i = 0; i < shown; i++) stack.push(h(Banknote, { key: i + '-' + q, n: n, tilt: (i % 2 ? 2.5 : -2) * (i ? 1 : 0.4), lift: -i * 3, delay: i * 40 }));
+          return h('div', { key: n, className: 'bin' + (q ? ' has' : '') },
+            h('div', { className: 'bin-tray' }, q ? stack : h('div', { className: 'note note-empty' }, h('span', { className: 'note-n' }, n)),
+              q ? h('span', { className: 'bin-badge price' }, '\u00d7' + q) : null),
+            h('div', { className: 'bin-ctrl' },
+              h('button', { type: 'button', className: 'ps-key ps-press mini', 'aria-label': 'One less ' + n, onClick: function () { set(n, Math.max(0, q - 1)); } }, '\u2212'),
+              h('input', { className: 'field cash-qty', inputMode: 'numeric', 'aria-label': 'Number of ' + n + ' EGP', value: c[n] || '', placeholder: '0', onFocus: function (e) { e.target.select(); }, onChange: function (e) { set(n, e.target.value); } }),
+              h('button', { type: 'button', className: 'ps-key ps-press mini', 'aria-label': 'One more ' + n, onClick: function () { set(n, q + 1); } }, '+')),
+            h('div', { className: 'bin-sub price' }, q ? egp(q * n) : n + ' EGP notes'));
+        })),
+      h('div', { className: 'cash-row' }, h('span', { className: 'body' }, 'Coins / other cash'),
+        h('input', { className: 'field cash-qty cash-other', inputMode: 'numeric', 'aria-label': 'Coins or other cash in EGP', value: c.other || '', placeholder: 'EGP 0', onFocus: function (e) { e.target.select(); }, onChange: function (e) { set('other', e.target.value); } })),
+      h('div', { className: 'cash-total' }, h('span', { className: 'sticker' }, props.label || 'COUNTED'), h('span', { key: countTotal(c), className: 'amount cash-total-n' }, egp(countTotal(c)))));
+  }
+
+  function ReportRows(props) {
+    var r = props.r, rows = [
+      ['Opening cash', egp(r.opening)],
+      ['Cash sales', '+ ' + egp(r.cashSales), nOrders(r.cashOrders)],
+      r.refundCash ? ['Cash refunds (voids)', '\u2212 ' + egp(r.refundCash), nOrders(r.refunds)] : null,
+      r.cashIn ? ['Cash in', '+ ' + egp(r.cashIn)] : null,
+      r.cashOut ? ['Cash out', '\u2212 ' + egp(r.cashOut)] : null];
+    return h('div', { className: 'till-rows' },
+      rows.filter(Boolean).map(function (x) { return h('div', { key: x[0], className: 'ps-totals-row body' }, h('span', null, x[0], x[2] ? h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, ' \u00b7 ' + x[2]) : null), h('span', { className: 'price' }, x[1])); }),
+      h('div', { className: 'ps-totals-row till-expected' }, h('span', { className: 'sticker' }, 'EXPECTED IN DRAWER'), h('span', { className: 'amount' }, egp(r.expected))));
+  }
+  function ShiftSummary(props) {
+    var r = props.r;
+    return h('div', { className: 'till-rows till-small' },
+      [['Total sales', egp(r.sales), r.orders + (r.orders === 1 ? ' paid order' : ' paid orders')], ['InstaPay', egp(r.instaSales), nOrders(r.instaOrders)], r.cardSales ? ['Card', egp(r.cardSales), nOrders(r.cardOrders)] : null,
+        ['Discounts given', egp(r.discounts)], r.service ? ['Cafe service', egp(r.service)] : null, r.charityOrders ? ['Charity', nOrders(r.charityOrders)] : null,
+        ['Not paid yet (made this shift)', egp(r.laterAmount), nOrders(r.laterOrders)], r.voided ? ['Voided / declined', nOrders(r.voided)] : null]
+        .filter(Boolean).map(function (x) { return h('div', { key: x[0], className: 'ps-totals-row body' }, h('span', null, x[0], x[2] ? h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, ' \u00b7 ' + x[2]) : null), h('span', null, x[1])); }));
+  }
+
+  function TillSheet(props) {
+    var S = useStore(), t = S.till && S.till.open ? S.till : null;
+    var step = useState(t ? 'open' : 'start'), count = useState({}), note = useState(''), move = useState(null), amt = useState(''), why = useState(''), done = useState(null), busy = useState(false);
+    function close() { props.onClose(); }
+    function openTill() {
+      var opening = countTotal(count[0]), now = Date.now();
+      tillSave({ open: true, id: 'T' + dayKey(now).replace(/-/g, '') + '-' + uid(4), openedAt: now, openedBy: Store.who || 'Owner', opening: opening, openCount: count[0], moves: [] });
+      toast('Till opened with ' + egp(opening)); close();
+    }
+    function addMove() {
+      var a = Number(amt[0]) || 0; if (!a) return;
+      var m = { t: Date.now(), type: move[0], amount: a, why: why[0].trim().slice(0, 120), by: Store.who || 'Owner' };
+      var d = tillDoc('till-current');
+      if (d) d.update({ moves: firebase.firestore.FieldValue.arrayUnion(m) }).catch(function () { toast('Couldn\u2019t save. Check the connection.'); });
+      else tillSave(Object.assign({}, t, { moves: (t.moves || []).concat([m]) }));
+      toast((move[0] === 'in' ? 'Cash in ' : 'Cash out ') + egp(a)); move[1](null); amt[1](''); why[1]('');
+    }
+    function closeTill() {
+      if (busy[0]) return; busy[1](true);
+      var end = Date.now(), r = tillReport(t, end), counted = countTotal(count[0]), diff = counted - r.expected;
+      var rep = Object.assign({}, r, { id: t.id, openedBy: t.openedBy, closedBy: Store.who || 'Owner', openedAt: t.openedAt, closedAt: end, counted: counted, diff: diff, note: note[0].trim().slice(0, 300), count: count[0], moves: t.moves || [] });
+      var ym = dayKey(end).slice(0, 7), line = { id: t.id, openedAt: t.openedAt, closedAt: end, openedBy: t.openedBy, closedBy: rep.closedBy, opening: r.opening, expected: r.expected, counted: counted, diff: diff, sales: r.sales, cashSales: r.cashSales, instaSales: r.instaSales, note: rep.note };
+      var db = Store.db;
+      var p = db ? Promise.all([db.doc('menu/till-' + t.id).set(rep), db.doc('menu/till-log-' + ym).set({ e: firebase.firestore.FieldValue.arrayUnion(line) }, { merge: true }), db.doc('menu/till-current').set({ open: false, last: line })])
+        : Promise.resolve(lsSet('mg-pos-till', { open: false, last: line }));
+      Store.till = { open: false, last: line }; emit();
+      tgSend('\ud83d\udcb5 Till closed by ' + rep.closedBy + ' (' + clock(t.openedAt) + '\u2013' + clock(end) + ')\nExpected EGP ' + r.expected + ' \u00b7 Counted EGP ' + counted + ' \u00b7 ' + diffText(diff).replace('EGP ', 'EGP ') +
+        '\nCash EGP ' + r.cashSales + ' \u00b7 InstaPay EGP ' + r.instaSales + ' \u00b7 Total sales EGP ' + r.sales + (r.cashOut ? '\nCash out EGP ' + r.cashOut : '') + (rep.note ? '\nNote: ' + rep.note : ''));
+      p.catch(function () { toast('Saved on this device; it will sync when online.'); });
+      done[1](rep); busy[1](false);
+    }
+    var r = t ? tillReport(t) : null, counted = countTotal(count[0]);
+    var head = function (title, sub) {
+      return h('div', { className: 'sheet-head' },
+        h('div', { className: 'ps-col', style: { gap: '2px' } }, h('h2', { className: 'title ps-up', style: { margin: 0 } }, title), sub ? h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, sub) : null),
+        h('button', { className: 'close ps-press', onClick: close, 'aria-label': 'Close' }, h(M.Icon, { name: 'x', large: true })));
+    };
+    var body;
+    if (done[0]) {
+      var d = done[0];
+      body = h(React.Fragment, null, head('Till closed', clock(d.openedAt) + ' \u2013 ' + clock(d.closedAt) + ' \u00b7 opened by ' + d.openedBy + ' \u00b7 closed by ' + d.closedBy),
+        h('div', { className: 'sheet-sec' }, h(ReportRows, { r: d }),
+          h('div', { className: 'ps-totals-row' }, h('span', { className: 'sticker' }, 'COUNTED'), h('span', { className: 'amount' }, egp(d.counted))),
+          h('div', { className: 'till-diff', style: { color: diffColor(d.diff), borderColor: diffColor(d.diff) } }, diffText(d.diff))),
+        h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'Shift summary'), h(ShiftSummary, { r: d })),
+        h('div', { className: 'sheet-foot' }, h(M.Button, { variant: 'primary', size: 'lg', block: true, onClick: close }, 'Done')));
+    } else if (!t) {
+      var last = S.till && S.till.last;
+      body = h(React.Fragment, null, head('Open the till', 'Count the cash in the drawer before the first order.'),
+        last ? h('div', { className: 'sheet-sec' }, h('span', { className: 'meta' }, 'Last closed ' + dayText(last.closedAt) + ' ' + clock(last.closedAt) + ' by ' + last.closedBy + ' with ' + egp(last.counted) + ' \u00b7 ', h('span', { style: { color: diffColor(last.diff) } }, diffText(last.diff)))) : null,
+        h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'Opening cash'), h(CashCount, { value: count[0], onChange: count[1], label: 'OPENING CASH' })),
+        h('div', { className: 'sheet-foot' }, h(M.Button, { variant: 'primary', size: 'lg', block: true, amount: egp(counted), onClick: openTill }, 'Open till')));
+    } else if (step[0] === 'count') {
+      var diff = counted - r.expected, any = Object.keys(count[0]).some(function (k) { return Number(count[0][k]); });
+      body = h(React.Fragment, null, head('Close the till', 'Count all the cash in the drawer.'),
+        h('div', { className: 'sheet-sec' }, h(CashCount, { value: count[0], onChange: count[1] })),
+        h('div', { className: 'sheet-sec' }, h(ReportRows, { r: r }),
+          any ? h('div', { className: 'till-diff', style: { color: diffColor(diff), borderColor: diffColor(diff) } }, diffText(diff)) : null,
+          any && diff !== 0 ? h('input', { className: 'field', placeholder: 'Why is it different? (optional)', value: note[0], onChange: function (e) { note[1](e.target.value); }, 'aria-label': 'Reason for difference' }) : null),
+        h('div', { className: 'sheet-foot' },
+          h(M.Button, { variant: 'secondary', size: 'lg', onClick: function () { step[1]('open'); } }, 'Back'),
+          h(M.Button, { variant: 'primary', size: 'lg', amount: egp(counted), disabled: busy[0], onClick: closeTill }, 'Close till')));
+    } else {
+      body = h(React.Fragment, null, head('Till open', 'Since ' + clock(t.openedAt) + (isToday(t.openedAt) ? '' : ' ' + dayText(t.openedAt)) + ' \u00b7 opened by ' + t.openedBy),
+        h('div', { className: 'sheet-sec' }, h(ReportRows, { r: r })),
+        (t.moves || []).length ? h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'Cash in / out'),
+          t.moves.map(function (m, i) { return h('div', { key: i, className: 'ps-totals-row body' }, h('span', null, clock(m.t) + ' \u00b7 ' + (m.type === 'in' ? 'In' : 'Out') + (m.why ? ' \u00b7 ' + m.why : '') + ' \u00b7 ' + m.by), h('span', { className: 'price', style: { color: m.type === 'out' ? 'var(--red-ink)' : 'var(--basil)' } }, (m.type === 'in' ? '+ ' : '\u2212 ') + egp(m.amount))); })) : null,
+        move[0] ? h('div', { className: 'sheet-sec' },
+          h('span', { className: 'sticker sec-label' }, move[0] === 'in' ? 'Cash in (added to the drawer)' : 'Cash out (taken from the drawer)'),
+          h('input', { className: 'field', inputMode: 'numeric', placeholder: 'Amount (EGP)', value: amt[0], onChange: function (e) { amt[1](e.target.value.replace(/[^\d]/g, '').slice(0, 6)); }, 'aria-label': 'Amount', autoFocus: true }),
+          h('input', { className: 'field', placeholder: move[0] === 'in' ? 'Reason, e.g. change from the bank' : 'Reason, e.g. bought ice, paid the driver', value: why[0], onChange: function (e) { why[1](e.target.value); }, 'aria-label': 'Reason' }),
+          h('div', { style: { display: 'flex', gap: 'var(--space-2)' } },
+            h(M.Button, { variant: 'secondary', onClick: function () { move[1](null); } }, 'Cancel'),
+            h(M.Button, { variant: 'primary', disabled: !Number(amt[0]), onClick: addMove }, 'Save'))) : null,
+        h('div', { className: 'sheet-foot' },
+          h(M.Button, { variant: 'secondary', size: 'lg', onClick: function () { move[1]('in'); } }, 'Cash in'),
+          h(M.Button, { variant: 'secondary', size: 'lg', onClick: function () { move[1]('out'); } }, 'Cash out'),
+          h(M.Button, { variant: 'primary', size: 'lg', onClick: function () { count[1]({}); step[1]('count'); } }, 'Close till')));
+    }
+    return h('div', { className: 'scrim', onClick: function (e) { if (e.target === e.currentTarget) close(); } },
+      h('div', { className: 'sheet ps-card till-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Till' }, body));
+  }
+  // Owner: this month's till closures (from menu/till-log-YYYY-MM).
+  function TillHistory() {
+    var log = useState(null), now = new Date(), ym = dayKey().slice(0, 7);
+    useEffect(function () {
+      if (!Store.db) { log[1]([]); return; }
+      return Store.db.doc('menu/till-log-' + ym).onSnapshot(function (s) { log[1]((s.exists && s.data().e) || []); }, function () { log[1]([]); });
+    }, []);
+    var l = (log[0] || []).slice().sort(function (a, b) { return b.closedAt - a.closedAt; });
+    if (!l.length) return null;
+    var net = l.reduce(function (a, x) { return a + (Number(x.diff) || 0); }, 0);
+    return h('div', { className: 'ps-card till-history' },
+      h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, 'Till closures \u00b7 ' + MONTHS[now.getMonth()]), h('span', { className: 'meta', style: { color: diffColor(net) } }, 'Month: ' + diffText(net))),
+      h('div', { className: 'till-hist-head meta' }, h('span', null, 'Shift'), h('span', null, 'Expected'), h('span', null, 'Counted'), h('span', null, 'Difference')),
+      l.map(function (x) {
+        return h('div', { key: x.id, className: 'till-hist-row body' },
+          h('span', null, dayText(x.closedAt) + ' \u00b7 ' + clock(x.openedAt) + '\u2013' + clock(x.closedAt), h('span', { className: 'meta', style: { display: 'block', color: 'var(--ink-muted)' } }, x.closedBy + (x.note ? ' \u00b7 \u201c' + x.note + '\u201d' : ''))),
+          h('span', { className: 'price' }, fmt(x.expected)), h('span', { className: 'price' }, fmt(x.counted)),
+          h('span', { className: 'price', style: { color: diffColor(x.diff) } }, x.diff === 0 ? '0' : (x.diff > 0 ? '+' : '\u2212') + fmt(Math.abs(x.diff))));
+      }));
   }
 
   /* ------------------------------------------------------------------ staff login */
