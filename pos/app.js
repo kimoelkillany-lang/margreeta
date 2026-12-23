@@ -241,6 +241,7 @@
     }).catch(function () {});
     Store.unsub.push(db.doc('menu/state').onSnapshot(function (s) { Store.soldOut = (s.exists && s.data().soldOut) || {}; emit(); }, function () {}));
     restoreOnce(db, 'nutella-star', '2026-12-17');
+    restoreOnce(db, 'margherita', '2026-12-23');
     Store.dough = null;
     Store.unsub.push(db.doc('menu/dough').onSnapshot(function (s) { Store.dough = s.exists ? s.data() : null; emit(); }, function () {}));
     Store.doughWaste = {};
@@ -461,7 +462,7 @@
             h('span', { className: 'price', 'aria-live': 'polite' }, qty[0]),
             h('button', { className: 'ps-key ps-press', onClick: function () { qty[1](qty[0] + 1); }, 'aria-label': 'One more' }, '+')),
           h(M.Button, { variant: 'send', size: 'lg', onClick: add, amount: egp(unit * qty[0]), className: 'grow' }, editing ? 'Update' : 'Add')),
-        !editing ? h('button', { className: 'link', onClick: function () { setSoldOut(item.id, true); props.onClose(); toast(item.name + ' marked sold out'); } }, 'Mark ' + item.name + ' sold out') : null));
+        !editing ? h('button', { className: 'link', onClick: function () { if (!window.confirm('Mark ' + item.name + ' sold out? It can\u2019t be ordered on the POS or the website until you restore it.')) return; setSoldOut(item.id, true); props.onClose(); toast(item.name + ' marked sold out'); } }, 'Mark ' + item.name + ' sold out') : null));
   }
 
   /* ------------------------------------------------------------------ pay sheet */
