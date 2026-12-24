@@ -1380,7 +1380,7 @@
 
   /* ------------------------------------------------------------------ app shell */
   var VIEWS = [['counter', 'Counter'], ['kitchen', 'Kitchen'], ['orders', 'Orders'], ['cafe', 'Cafe']];
-  function viewsFor() { return ROLE.cashier ? VIEWS.filter(function (v) { return v[0] !== 'cafe'; }) : VIEWS; }
+  function viewsFor() { return VIEWS; }
   function App(props) {
     var S = useStore();
     // No #hash in the URL (e.g. opened from the home-screen icon): reopen the screen this device used last.
@@ -1618,11 +1618,11 @@
       }));
   }
 
-  /* ------------------------------------------------------------------ Cafe panel (owner) */
+  /* ------------------------------------------------------------------ Cafe panel (owner: day or month; truck tablet: today only) */
   // All cafe orders for a day or a month: order without fees, with the 12% the customer pays, the cafe's 9%,
   // and Margreeta's 3% share. Voided orders are left out; unpaid ones are listed and counted separately.
   function CafeView() {
-    var S = useStore(), now = new Date(), range = useState(lsGet('mg-pos-cafe-range', 'today')), ym = useState([now.getFullYear(), now.getMonth()]);
+    var S = useStore(), now = new Date(), range = useState(ROLE.cashier ? 'today' : lsGet('mg-pos-cafe-range', 'today')), ym = useState([now.getFullYear(), now.getMonth()]);
     var day = useState(dayKey()), dayD = new Date(dayStart(day[0]));
     useEffect(function () { if (range[0] === 'month') ensureMonth(ym[0]); if (range[0] === 'day') ensureMonth([dayD.getFullYear(), dayD.getMonth()]); }, [range[0], ym[0][0], ym[0][1], day[0]]);
     function setRange(r) { range[1](r); lsSet('mg-pos-cafe-range', r); }
@@ -1647,6 +1647,7 @@
       try { var url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), a = document.createElement('a'); a.href = url; a.download = 'margreeta-cafe-' + (range[0] === 'month' ? ym[0][0] + '-' + String(ym[0][1] + 1).padStart(2, '0') : range[0] === 'day' ? day[0] : dayKey()) + '.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1000); toast('Cafe orders exported'); } catch (e) { toast('Couldn\u2019t export the file here.'); }
     }
     return h('div', { className: 'orders cafe-view' },
+      ROLE.cashier ? h('div', { className: 'range-row' }, h('span', { className: 'title ps-up month-name' }, 'Cafe today \u00b7 ' + now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))) :
       h('div', { className: 'range-row' },
         h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Period' }, [['today', 'Today'], ['day', 'Day'], ['month', 'Month']].map(function (r) {
           return h('button', { key: r[0], role: 'radio', 'aria-checked': range[0] === r[0] ? 'true' : 'false', className: 'ps-size ps-press range-btn', onClick: function () { setRange(r[0]); } }, h('span', { className: 'price' }, r[1]));
