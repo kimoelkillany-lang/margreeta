@@ -106,7 +106,12 @@
     return pm === m ? t : 0;
   }
   function refundBy(o, m) { var r = o.refund; if (!r) return 0; if (r.method === 'split') return m === 'cash' ? Number(r.cash) || 0 : m === 'instapay' ? Number(r.instapay) || 0 : 0; return (r.method || 'cash') === m ? Number(r.amount) || 0 : 0; }
-  function orderTotal(o) { var base = Math.max(0, grossTotal(o) - (Number(o.discount) || 0) - loyaltyAmt(o)); return base + serviceFor(base, Number(o.servicePct) || 0); }
+  // Delivery fee (same as the website): EGP 20 for Grand Heights, EGP 30 for any other compound. It is added after
+  // discounts and is part of what the customer pays. Orders already paid before the fee was counted keep their old total.
+  var DELIVERY_FEES = { 'Grand Heights': 20 }, DEFAULT_DELIVERY_FEE = 30, FEE_SINCE = 1798130336000;
+  function feeForCompound(c) { return c ? (DELIVERY_FEES[String(c).trim()] != null ? DELIVERY_FEES[String(c).trim()] : DEFAULT_DELIVERY_FEE) : 0; }
+  function feeIn(o) { var f = Number(o.deliveryFee) || 0; return f > 0 && !o.charity && (!o.paid || o.feeIn || (o.paidAt || 0) >= FEE_SINCE) ? f : 0; }
+  function orderTotal(o) { var base = Math.max(0, grossTotal(o) - (Number(o.discount) || 0) - loyaltyAmt(o)); return base + serviceFor(base, Number(o.servicePct) || 0) + feeIn(o); }
   // Checkout discounts (Take payment): none, 10%, 15% or 20% of the items. Website promo codes (LOYAL10/LOYAL20) map onto the same choices.
   var DISCOUNTS = [0, 10, 15, 20];
   function promoPct(code) { var m = /(\d+)$/.exec(code || ''); return m ? Number(m[1]) : 0; }
@@ -285,7 +290,7 @@
   function toSale(o) {
     return { id: o.id, createdAt: o.createdAt, paidAt: o.paidAt || null, paid: !!o.paid, status: o.status, channel: o.channel,
       method: o.paid && o.payment ? o.payment.method || 'cash' : (o.payLater ? 'later' : ''), charity: !!o.charity, cashPart: o.paid ? paidBy(o, 'cash') : 0, instaPart: o.paid ? paidBy(o, 'instapay') : 0,
-      gross: grossTotal(o), discount: (Number(o.discount) || 0) + loyaltyAmt(o), total: orderTotal(o), updatedAt: o.updatedAt || Date.now(),
+      gross: grossTotal(o), discount: (Number(o.discount) || 0) + loyaltyAmt(o), total: orderTotal(o), deliveryFee: feeIn(o), updatedAt: o.updatedAt || Date.now(),
       items: (o.lines || []).filter(function (l) { return l.state !== 'void'; }).map(function (l) { return { name: l.name, size: l.size || '', qty: l.qty, unit: l.unit }; }) };
   }
   function saveOrder(o) {
@@ -497,7 +502,7 @@
     var loy = useLoyalty(props.order.phone, props.order.id), pre = props.order.loyaltyFree, nFree = freeCountFor(loy, pizzasIn(props.order)), cheap = nFree ? cheapestPizzas(props.order, nFree) : null;
     var canFree = !!cheap, useFree = useState(null);
     var freeObj = charity ? null : pre ? pre : (canFree && useFree[0] !== false ? cheap : null), free = freeObj ? Number(freeObj.amount) || 0 : 0;
-    var discount = charity ? gross : discountFor(gross - free, pct[0]), svcPct = Number(props.order.servicePct) || 0, service = serviceFor(gross - free - discount, svcPct), total = gross - free - discount + service;
+    var discount = charity ? gross : discountFor(gross - free, pct[0]), svcPct = Number(props.order.servicePct) || 0, service = serviceFor(gross - free - discount, svcPct), dfee = charity ? 0 : Number(props.order.deliveryFee) || 0, total = gross - free - discount + service + dfee;
     var counts = !charity && loy, earnedNow = counts ? Math.floor((loy.counted + Math.max(0, pizzasIn(props.order) - (freeObj ? freeObj.count || 1 : 0))) / LOYALTY_EVERY) - loy.redeemed - (freeObj ? freeObj.count || 1 : 0) > 0 : false;
     // While this payment screen is open, the out-of-dough alarm waits so it doesn't cover the change due.
     useEffect(function () { Store.payOpen++; emit(); return function () { Store.payOpen--; emit(); }; }, []);
@@ -561,7 +566,7 @@
                 onClick: function () { useFree[1](freeObj ? false : true); } },
               h('span', null, (freeObj ? '✔ ' : '') + '🎁 ' + ((freeObj || cheap).count > 1 ? (freeObj || cheap).count + ' free pizzas' : 'Free pizza') + ' (8th pizza)'),
               h('span', { className: 'meta' }, (freeObj || cheap).item + ((freeObj || cheap).size ? ' ' + sizeShort((freeObj || cheap).size) : '') + ' −' + fmt((freeObj || cheap).amount) + (pre ? ' · already applied' : ''))) : null,
-            h(M.OrderTotals, { subtotal: gross, discount: discount + free, discountLabel: charity ? 'Charity (free)' : free && discount ? 'Free pizza (8th) + ' + discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }) : free ? 'Free pizza (8th pizza)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), service: svcPct ? service : null, serviceLabel: 'Cafe service ' + svcPct + '%', total: total }),
+            h(M.OrderTotals, { subtotal: gross, discount: discount + free, discountLabel: charity ? 'Charity (free)' : free && discount ? 'Free pizza (8th) + ' + discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }) : free ? 'Free pizza (8th pizza)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), service: svcPct ? service : null, serviceLabel: 'Cafe service ' + svcPct + '%', delivery: dfee ? dfee : null, deliveryLabel: 'Delivery' + (props.order.compound ? ' \u00b7 ' + props.order.compound : ''), total: total }),
             svcPct && !charity ? h(CafeSplit, { base: gross - free - discount, svcPct: svcPct, sharePct: props.order.sharePct }) : null,
             h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Payment method' }, [['cash', 'Cash'], ['instapay', 'InstaPay'], ['split', 'Cash + InstaPay']].concat(props.onPayLater ? [['later', 'Pay later']] : []).concat([['charity', 'Charity']]).map(function (m) {
               return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { if (m[0] !== method[0]) cash[1](''); method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
@@ -813,7 +818,7 @@
     var railRef = useRef(null);
     // Whole menu on one screen (no category tabs): one row per country, then drinks.
     var qtyOf = {}; draft.lines.forEach(function (l) { if (l.state !== 'void') qtyOf[l.itemId] = (qtyOf[l.itemId] || 0) + l.qty; });
-    var svcPct = SERVICE_PCT[draft.channel] || 0, total = orderTotal(Object.assign({}, draft, { servicePct: svcPct }));
+    var svcPct = SERVICE_PCT[draft.channel] || 0, dFee = draft.channel === 'delivery' ? feeForCompound(draft.compound) : 0, total = orderTotal(Object.assign({}, draft, { servicePct: svcPct, deliveryFee: dFee, paid: false }));
     var unsent = draft.lines.filter(function (l) { return l.state === 'new'; }).length;
     var existing = draft.id ? S.orders[draft.id] : null;
     var loy = useLoyalty(draft.phone, draft.id);
@@ -849,6 +854,7 @@
     function buildOrder(sendNow) {
       var now = Date.now(), base = existing ? clone(existing) : { id: draft.id || ('MG-' + uid(6)), createdAt: now, status: 'open', paid: false };
       ['channel', 'customer', 'phone', 'compound', 'unit'].forEach(function (k) { base[k] = draft[k]; });
+      if (draft.channel === 'delivery' && draft.compound) { base.deliveryFee = feeForCompound(draft.compound); base.feeIn = true; } else if (base.channel !== 'website') { delete base.deliveryFee; delete base.feeIn; }
       if (SERVICE_PCT[draft.channel]) { base.servicePct = SERVICE_PCT[draft.channel]; base.sharePct = SHARE_PCT; } else { delete base.servicePct; delete base.sharePct; }
       var hasNew = draft.lines.some(function (l) { return l.state === 'new'; });
       base.lines = draft.lines.map(function (l) { return sendNow && l.state === 'new' ? Object.assign({}, l, { state: 'sent', firedAt: now }) : l; });
@@ -923,7 +929,8 @@
           sel0.state === 'new' ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { set({ lines: draft.lines.filter(function (l) { return l.key !== sel[0]; }) }); sel[1](null); } }, 'Remove') :
             sel0.state !== 'void' && !ROLE.cashier ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { changeSel(function (l) { l.state = 'void'; return l; }); sel[1](null); toast(sel0.name + ' voided'); } }, 'Void') : null) : null,
         h('div', { className: 'rail-foot' },
-          h(M.OrderTotals, { subtotal: grossTotal(draft), discount: draft.discount || 0, discountLabel: discountLabel(draft), service: svcPct ? serviceAmt(Object.assign({}, draft, { servicePct: svcPct })) : null, serviceLabel: 'Cafe service ' + svcPct + '%', total: total }),
+          h(M.OrderTotals, { subtotal: grossTotal(draft), discount: draft.discount || 0, discountLabel: discountLabel(draft), service: svcPct ? serviceAmt(Object.assign({}, draft, { servicePct: svcPct })) : null, serviceLabel: 'Cafe service ' + svcPct + '%', delivery: draft.channel === 'delivery' && draft.compound ? dFee : null, deliveryLabel: 'Delivery \u00b7 ' + (draft.compound || ''), total: total }),
+          draft.channel === 'delivery' && !draft.compound ? h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Choose the compound to add the delivery fee (Grand Heights EGP 20, others EGP 30).') : null,
           svcPct ? h(CafeSplit, { base: baseTotal(draft), svcPct: svcPct }) : null,
           err[0] ? h('div', { className: 'meta', role: 'alert', style: { color: 'var(--red-ink)' } }, err[0]) : null,
           h('div', { className: 'foot-btns' },
@@ -966,7 +973,7 @@
         // Order price under every ticket, with whether it is paid (website delivery fee shown separately, as the customer pays it on delivery).
         h('div', { className: 'ticket-price' },
           h('span', { className: 'price ticket-total' }, o.charity ? 'Free' : egp(orderTotal(o))),
-          Number(o.deliveryFee) > 0 && !o.charity ? h('span', { className: 'meta ticket-fee' }, '+ ' + egp(Number(o.deliveryFee)) + ' delivery') : null,
+          Number(o.deliveryFee) > 0 && !o.charity ? h('span', { className: 'meta ticket-fee' }, (feeIn(o) ? 'incl. ' : '+ ') + egp(Number(o.deliveryFee)) + ' delivery') : null,
           serviceAmt(o) > 0 ? h('span', { className: 'meta ticket-fee' }, 'incl. ' + egp(serviceAmt(o)) + ' cafe service') : null,
           h('span', { className: 'sticker ' + (o.paid && !o.charity ? 'ticket-paid' : 'unpaid') }, o.charity ? 'CHARITY' : o.paid ? 'PAID · ' + (PAY_LABEL[(o.payment && o.payment.method) || 'cash'] || 'Cash').toUpperCase() : o.payLater ? 'PAY LATER' : 'NOT PAID YET')));
     }
@@ -1445,6 +1452,8 @@
     var cashRefunds = refunds.filter(function (o) { return refundBy(o, 'cash') > 0; });
     var moves = t.moves || [], cashIn = sum(moves.filter(function (m) { return m.type === 'in'; }), function (m) { return Number(m.amount) || 0; }),
       cashOut = sum(moves.filter(function (m) { return m.type === 'out'; }), function (m) { return Number(m.amount) || 0; });
+    var delivered = paid.filter(function (o) { return !o.charity && o.status !== 'void' && feeIn(o) > 0; });
+    var driverFees = sum(delivered, feeIn), driverPaid = sum(moves.filter(function (m) { return m.type === 'out' && m.driver; }), function (m) { return Number(m.amount) || 0; });
     var made = all.filter(function (o) { return inShift(o.createdAt); });
     var later = made.filter(function (o) { return live(o) && !o.paid && !o.charity; });
     var voided = made.filter(function (o) { return o.status === 'void'; });
@@ -1456,7 +1465,8 @@
       sales: cashSales + instaSales + cardSales, orders: paid.length - charity.length,
       discounts: sum(paid, function (o) { return o.charity ? 0 : (Number(o.discount) || 0) + loyaltyAmt(o); }),
       service: sum(paid, function (o) { return serviceAmt(o); }),
-      laterOrders: later.length, laterAmount: sum(later), voided: voided.length };
+      laterOrders: later.length, laterAmount: sum(later), voided: voided.length,
+      driverFees: driverFees, deliveries: delivered.length, driverPaid: driverPaid, driverDue: Math.max(0, driverFees - driverPaid) };
   }
   function tillDoc(id) { return Store.db ? Store.db.doc('menu/' + id) : null; }
   function tillSave(t) {
@@ -1510,6 +1520,7 @@
     var r = props.r;
     return h('div', { className: 'till-rows till-small' },
       [['Total sales', egp(r.sales), r.orders + (r.orders === 1 ? ' paid order' : ' paid orders')], ['InstaPay', egp(r.instaSales), nOrders(r.instaOrders)], r.cardSales ? ['Card', egp(r.cardSales), nOrders(r.cardOrders)] : null,
+        r.deliveries ? ['Delivery fees \u00b7 for the driver', egp(r.driverFees), nOrders(r.deliveries).replace('order', 'delivery').replace('deliverys', 'deliveries') + (r.driverPaid ? ' \u00b7 paid ' + egp(r.driverPaid) : '')] : null,
         ['Discounts given', egp(r.discounts)], r.service ? ['Cafe service', egp(r.service)] : null, r.charityOrders ? ['Charity', nOrders(r.charityOrders)] : null,
         ['Not paid yet (made this shift)', egp(r.laterAmount), nOrders(r.laterOrders)], r.voided ? ['Voided / declined', nOrders(r.voided)] : null]
         .filter(Boolean).map(function (x) { return h('div', { key: x[0], className: 'ps-totals-row body' }, h('span', null, x[0], x[2] ? h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, ' \u00b7 ' + x[2]) : null), h('span', null, x[1])); }));
@@ -1532,6 +1543,13 @@
       else tillSave(Object.assign({}, t, { moves: (t.moves || []).concat([m]) }));
       toast((move[0] === 'in' ? 'Cash in ' : 'Cash out ') + egp(a)); move[1](null); amt[1](''); why[1]('');
     }
+    function payDriver(a) {
+      var m = { t: Date.now(), type: 'out', amount: a, why: 'Delivery fees (driver)', driver: true, by: Store.who || 'Owner' };
+      var d = tillDoc('till-current');
+      if (d) d.update({ moves: firebase.firestore.FieldValue.arrayUnion(m) }).catch(function () { toast('Couldn\u2019t save. Check the connection.'); });
+      else tillSave(Object.assign({}, t, { moves: (t.moves || []).concat([m]) }));
+      toast('Driver paid ' + egp(a) + ' from the drawer');
+    }
     function closeTill() {
       if (busy[0]) return; busy[1](true);
       var end = Date.now(), r = tillReport(t, end), counted = countTotal(count[0]), diff = counted - r.expected;
@@ -1542,7 +1560,7 @@
         : Promise.resolve(lsSet('mg-pos-till', { open: false, last: line }));
       Store.till = { open: false, last: line }; emit();
       tgSend('\ud83d\udcb5 Till closed by ' + rep.closedBy + ' (' + clock(t.openedAt) + '\u2013' + clock(end) + ')\nExpected EGP ' + r.expected + ' \u00b7 Counted EGP ' + counted + ' \u00b7 ' + diffText(diff).replace('EGP ', 'EGP ') +
-        '\nCash EGP ' + r.cashSales + ' \u00b7 InstaPay EGP ' + r.instaSales + ' \u00b7 Total sales EGP ' + r.sales + (r.cashOut ? '\nCash out EGP ' + r.cashOut : '') + (rep.note ? '\nNote: ' + rep.note : ''));
+        '\nCash EGP ' + r.cashSales + ' \u00b7 InstaPay EGP ' + r.instaSales + ' \u00b7 Total sales EGP ' + r.sales + (r.cashOut ? '\nCash out EGP ' + r.cashOut : '') + (r.deliveries ? '\nDelivery fees EGP ' + r.driverFees + ' (' + r.deliveries + ') \u00b7 driver paid EGP ' + r.driverPaid : '') + (rep.note ? '\nNote: ' + rep.note : ''));
       p.catch(function () { toast('Saved on this device; it will sync when online.'); });
       done[1](rep); busy[1](false);
     }
@@ -1571,6 +1589,7 @@
       var diff = counted - r.expected, any = Object.keys(count[0]).some(function (k) { return Number(count[0][k]); });
       body = h(React.Fragment, null, head('Close the till', 'Count all the cash in the drawer.'),
         h('div', { className: 'sheet-sec' }, h(CashCount, { value: count[0], onChange: count[1] })),
+        r.driverDue ? h('div', { className: 'sheet-sec' }, h('div', { className: 'ps-totals-row body', style: { color: 'var(--red-ink)' } }, h('span', null, 'Driver not paid yet (delivery fees)'), h('span', { className: 'price' }, egp(r.driverDue))), h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Go Back and tap \u201cPay driver\u201d first if the driver takes it from this drawer.')) : null,
         h('div', { className: 'sheet-sec' }, h(ReportRows, { r: r }),
           any ? h('div', { className: 'till-diff', style: { color: diffColor(diff), borderColor: diffColor(diff) } }, diffText(diff)) : null,
           any && diff !== 0 ? h('input', { className: 'field', placeholder: 'Why is it different? (optional)', value: note[0], onChange: function (e) { note[1](e.target.value); }, 'aria-label': 'Reason for difference' }) : null),
@@ -1580,6 +1599,12 @@
     } else {
       body = h(React.Fragment, null, head('Till open', 'Since ' + clock(t.openedAt) + (isToday(t.openedAt) ? '' : ' ' + dayText(t.openedAt)) + ' \u00b7 opened by ' + t.openedBy),
         h('div', { className: 'sheet-sec' }, h(ReportRows, { r: r })),
+        r.deliveries ? h('div', { className: 'sheet-sec driver-box' },
+          h('span', { className: 'sticker sec-label' }, 'Delivery driver'),
+          h('div', { className: 'ps-totals-row body' }, h('span', null, 'Delivery fees this shift \u00b7 ' + r.deliveries + (r.deliveries === 1 ? ' delivery' : ' deliveries')), h('span', { className: 'price' }, egp(r.driverFees))),
+          r.driverPaid ? h('div', { className: 'ps-totals-row body' }, h('span', null, 'Already paid to the driver'), h('span', { className: 'price' }, '\u2212 ' + egp(r.driverPaid))) : null,
+          h('div', { className: 'ps-totals-row till-expected' }, h('span', { className: 'sticker' }, 'DRIVER SHOULD TAKE'), h('span', { className: 'amount' }, egp(r.driverDue))),
+          r.driverDue ? h(M.Button, { variant: 'primary', onClick: function () { payDriver(r.driverDue); } }, 'Pay driver ' + egp(r.driverDue) + ' from the drawer') : h('span', { className: 'meta', style: { color: 'var(--basil)' } }, '\u2713 Driver paid in full')) : null,
         (t.moves || []).length ? h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'Cash in / out'),
           t.moves.map(function (m, i) { return h('div', { key: i, className: 'ps-totals-row body' }, h('span', null, clock(m.t) + ' \u00b7 ' + (m.type === 'in' ? 'In' : 'Out') + (m.why ? ' \u00b7 ' + m.why : '') + ' \u00b7 ' + m.by), h('span', { className: 'price', style: { color: m.type === 'out' ? 'var(--red-ink)' : 'var(--basil)' } }, (m.type === 'in' ? '+ ' : '\u2212 ') + egp(m.amount))); })) : null,
         move[0] ? h('div', { className: 'sheet-sec' },
