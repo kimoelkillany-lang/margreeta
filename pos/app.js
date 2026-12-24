@@ -1304,11 +1304,12 @@
   }
 
   /* ------------------------------------------------------------------ app shell */
-  var VIEWS = [['counter', 'Counter'], ['kitchen', 'Kitchen'], ['orders', 'Orders']];
+  var VIEWS = [['counter', 'Counter'], ['kitchen', 'Kitchen'], ['orders', 'Orders'], ['cafe', 'Cafe']];
+  function viewsFor() { return ROLE.cashier ? VIEWS.filter(function (v) { return v[0] !== 'cafe'; }) : VIEWS; }
   function App(props) {
     var S = useStore();
     // No #hash in the URL (e.g. opened from the home-screen icon): reopen the screen this device used last.
-    var view = useState(function () { var v = (location.hash || '').slice(1) || lsGet('mg-pos-view', ''); return VIEWS.some(function (x) { return x[0] === v; }) ? v : 'counter'; });
+    var view = useState(function () { var v = (location.hash || '').slice(1) || lsGet('mg-pos-view', ''); return viewsFor().some(function (x) { return x[0] === v; }) ? v : 'counter'; });
     useEffect(function () { lsSet('mg-pos-view', view[0]); }, [view[0]]);
     // Keep the screen awake on the Kitchen view. Quietly does nothing where Wake Lock isn't supported.
     useEffect(function () {
@@ -1324,7 +1325,7 @@
     var draft = useState(function () { return lsGet('mg-pos-draft', null) || emptyDraft(); });
     var now = useState(Date.now());
     useEffect(function () { lsSet('mg-pos-draft', draft[0]); }, [draft[0]]);
-    useEffect(function () { var id = setInterval(function () { now[1](Date.now()); }, 30000); var f = function () { var v = location.hash.slice(1); if (VIEWS.some(function (x) { return x[0] === v; })) view[1](v); }; window.addEventListener('hashchange', f); return function () { clearInterval(id); window.removeEventListener('hashchange', f); }; }, []);
+    useEffect(function () { var id = setInterval(function () { now[1](Date.now()); }, 30000); var f = function () { var v = location.hash.slice(1); if (viewsFor().some(function (x) { return x[0] === v; })) view[1](v); }; window.addEventListener('hashchange', f); return function () { clearInterval(id); window.removeEventListener('hashchange', f); }; }, []);
     function go(v) { view[1](v); try { history.replaceState(null, '', '#' + v); } catch (e) {} window.scrollTo(0, 0); }
     var firing = Object.keys(S.orders).filter(function (k) { return S.orders[k].status === 'kitchen'; }).length;
     var ready = Object.keys(S.orders).filter(function (k) { return S.orders[k].status === 'ready'; }).length;
@@ -1335,7 +1336,7 @@
       h('header', { className: 'bar' },
         h('div', { className: 'bar-in' },
           h('img', { className: 'logo', src: LOGO, alt: 'Margreeta' }),
-          h('nav', { className: 'views', 'aria-label': 'Screens' }, VIEWS.map(function (v) {
+          h('nav', { className: 'views', 'aria-label': 'Screens' }, viewsFor().map(function (v) {
             var n = v[0] === 'kitchen' ? firing + ready : 0;
             return h('button', { key: v[0], className: 'view-btn ps-press', 'aria-current': view[0] === v[0] ? 'page' : undefined, onClick: function () { go(v[0]); } }, v[1], n ? h('span', { className: 'count' }, n) : null);
           })),
@@ -1343,7 +1344,7 @@
             till ? h('button', { className: 'view-btn ps-press till-btn' + (till.open ? ' is-open' : ' is-closed'), onClick: function () { tillOpen[1](true); }, 'aria-label': till.open ? 'Till open, tap to see or close it' : 'Till closed, tap to open it' }, till.open ? 'Till open' : 'Open till') : null,
             h(M.StatusBadge, { status: mode[1] }, mode[0]), h('span', { className: 'time-chip price' }, clock(now[0]))))),
       h('main', { className: 'main' },
-        view[0] === 'counter' ? h(Counter, { draft: draft[0], setDraft: draft[1] }) : view[0] === 'kitchen' ? h(Kitchen) : h(Orders, { openInCounter: openInCounter, user: props.user, onSignOut: props.onSignOut })),
+        view[0] === 'counter' ? h(Counter, { draft: draft[0], setDraft: draft[1] }) : view[0] === 'kitchen' ? h(Kitchen) : view[0] === 'cafe' ? h(CafeView) : h(Orders, { openInCounter: openInCounter, user: props.user, onSignOut: props.onSignOut })),
       tillOpen[0] ? h(TillSheet, { onClose: function () { tillOpen[1](false); } }) : null,
       h(WebOrderAlert, { onOpen: function () { go('kitchen'); } }),
       h(DoughAlarm),
@@ -1540,6 +1541,75 @@
           h('span', { className: 'price', style: { color: diffColor(x.diff) } }, x.diff === 0 ? '0' : (x.diff > 0 ? '+' : '\u2212') + fmt(Math.abs(x.diff))));
       }));
   }
+
+  /* ------------------------------------------------------------------ Cafe panel (owner) */
+  // All cafe orders for a day or a month: order without fees, with the 12% the customer pays, the cafe's 9%,
+  // and Margreeta's 3% share. Voided orders are left out; unpaid ones are listed and counted separately.
+  function CafeView() {
+    var S = useStore(), now = new Date(), range = useState(lsGet('mg-pos-cafe-range', 'today')), ym = useState([now.getFullYear(), now.getMonth()]);
+    var day = useState(dayKey()), dayD = new Date(dayStart(day[0]));
+    useEffect(function () { if (range[0] === 'month') ensureMonth(ym[0]); if (range[0] === 'day') ensureMonth([dayD.getFullYear(), dayD.getMonth()]); }, [range[0], ym[0][0], ym[0][1], day[0]]);
+    function setRange(r) { range[1](r); lsSet('mg-pos-cafe-range', r); }
+    function shiftMonth(n) { var y = ym[0][0], m = ym[0][1] + n; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } ym[1]([y, m]); }
+    function shiftDay(n) { var d = new Date(dayStart(day[0])); d.setDate(d.getDate() + n); var k = dayKey(d.getTime()); if (k <= dayKey()) day[1](k); }
+    var all = Object.keys(S.orders).map(function (k) { return S.orders[k]; }).filter(function (o) { return o.channel === 'cafe' && o.status !== 'void'; });
+    var list = all.filter(function (o) { return range[0] === 'today' ? isToday(o.createdAt) : range[0] === 'day' ? dayKey(o.createdAt) === day[0] : inMonth(o.createdAt, ym[0]); })
+      .sort(function (a, b) { return b.createdAt - a.createdAt; });
+    var withFee = list.filter(function (o) { return o.servicePct; });
+    function sum(l, f) { return l.reduce(function (a, o) { return a + f(o); }, 0); }
+    var base = sum(list, baseTotal), cust = sum(list, orderTotal), share = sum(withFee, shareTotal) + sum(list.filter(function (o) { return !o.servicePct; }), baseTotal);
+    var svc = cust - base, mine = share - base, cafePart = svc - mine;
+    var unpaid = list.filter(function (o) { return !o.paid && !o.charity; });
+    var pizzas = 0; list.forEach(function (o) { (o.lines || []).forEach(function (l) { if (l.state !== 'void' && isPizza(l)) pizzas += l.qty; }); });
+    var byDay = {}; if (range[0] === 'month') list.forEach(function (o) { var k = dayKey(o.createdAt); var d = byDay[k] || (byDay[k] = { n: 0, base: 0, cust: 0, share: 0 }); d.n++; d.base += baseTotal(o); d.cust += orderTotal(o); d.share += o.servicePct ? shareTotal(o) : baseTotal(o); });
+    var label = range[0] === 'today' ? 'Today' : range[0] === 'day' ? dayText(dayD.getTime()) : MONTHS[ym[0][1]] + ' ' + ym[0][0];
+    function exportCsv() {
+      var rows = [['Date', 'Time', 'Order', 'Items', 'Paid', 'Order (no fees)', 'With 12% (customer pays)', 'Cafe 9%', 'Your share (order + 3%)']];
+      list.slice().reverse().forEach(function (o) { var b = baseTotal(o), c = orderTotal(o), sh = o.servicePct ? shareTotal(o) : b; rows.push([dayKey(o.createdAt), clock(o.createdAt), o.id, itemsShort(o), o.paid ? 'yes' : 'no', b, c, c - b - (sh - b), sh]); });
+      rows.push(['Total', '', list.length + ' orders', '', '', base, cust, cafePart, share]);
+      var csv = '\ufeff' + rows.map(function (r) { return r.map(function (v) { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); }).join('\n');
+      try { var url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), a = document.createElement('a'); a.href = url; a.download = 'margreeta-cafe-' + (range[0] === 'month' ? ym[0][0] + '-' + String(ym[0][1] + 1).padStart(2, '0') : range[0] === 'day' ? day[0] : dayKey()) + '.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1000); toast('Cafe orders exported'); } catch (e) { toast('Couldn\u2019t export the file here.'); }
+    }
+    return h('div', { className: 'orders cafe-view' },
+      h('div', { className: 'range-row' },
+        h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Period' }, [['today', 'Today'], ['day', 'Day'], ['month', 'Month']].map(function (r) {
+          return h('button', { key: r[0], role: 'radio', 'aria-checked': range[0] === r[0] ? 'true' : 'false', className: 'ps-size ps-press range-btn', onClick: function () { setRange(r[0]); } }, h('span', { className: 'price' }, r[1]));
+        })),
+        range[0] === 'month' ? h('div', { className: 'month-nav' },
+          h('button', { className: 'ps-key ps-press mini', onClick: function () { shiftMonth(-1); }, 'aria-label': 'Previous month' }, '\u2039'),
+          h('span', { className: 'title ps-up month-name' }, label),
+          h('button', { className: 'ps-key ps-press mini', onClick: function () { shiftMonth(1); }, disabled: ym[0][0] === now.getFullYear() && ym[0][1] === now.getMonth(), 'aria-label': 'Next month' }, '\u203a')) :
+        range[0] === 'day' ? h('div', { className: 'month-nav' },
+          h('button', { className: 'ps-key ps-press mini', onClick: function () { shiftDay(-1); }, 'aria-label': 'Previous day' }, '\u2039'),
+          h('span', { className: 'title ps-up month-name' }, label),
+          h('button', { className: 'ps-key ps-press mini', onClick: function () { shiftDay(1); }, disabled: day[0] >= dayKey(), 'aria-label': 'Next day' }, '\u203a')) :
+        h('span', { className: 'title ps-up month-name' }, 'Cafe \u00b7 ' + now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
+      h(StatTiles, { tiles: [['Cafe orders', list.length, pizzas + (pizzas === 1 ? ' pizza' : ' pizzas')], ['Order (no fees)', egp(base), 'the pizzas'], ['With 12% \u00b7 customers pay', egp(cust), '+' + egp(svc) + ' service'], ['Your share \u00b7 order + 3%', egp(share), '+' + egp(mine) + ' (3%)']] }),
+      h('div', { className: 'cafe-sum ps-card' },
+        h('div', { className: 'cafe-sum-row' }, h('span', null, 'Service collected (12%)'), h('span', { className: 'price' }, egp(svc))),
+        h('div', { className: 'cafe-sum-row' }, h('span', null, 'Cafe keeps (9%)'), h('span', { className: 'price' }, egp(cafePart))),
+        h('div', { className: 'cafe-sum-row is-share' }, h('span', null, 'Your cut (3%)'), h('span', { className: 'price' }, egp(mine))),
+        unpaid.length ? h('div', { className: 'cafe-sum-row', style: { color: 'var(--red-ink)' } }, h('span', null, 'Not paid yet \u00b7 ' + unpaid.length + (unpaid.length === 1 ? ' order' : ' orders')), h('span', { className: 'price' }, egp(sum(unpaid, orderTotal)))) : null),
+      range[0] === 'month' && Object.keys(byDay).length ? h('div', { className: 'ps-card cafe-table' },
+        h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, 'By day')),
+        h('div', { className: 'cafe-tr cafe-th meta' }, h('span', null, 'Day'), h('span', null, 'Orders'), h('span', null, 'No fees'), h('span', null, 'With 12%'), h('span', null, 'Your share')),
+        Object.keys(byDay).sort().reverse().map(function (k) { var d = byDay[k]; return h('button', { key: k, className: 'cafe-tr body ps-press', onClick: function () { day[1](k); setRange('day'); window.scrollTo(0, 0); } }, h('span', null, dayText(dayStart(k))), h('span', null, d.n), h('span', { className: 'price' }, fmt(d.base)), h('span', { className: 'price' }, fmt(d.cust)), h('span', { className: 'price is-share' }, fmt(d.share))); })) : null,
+      h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, 'Cafe orders \u00b7 ' + label),
+        list.length ? h(M.Button, { variant: 'secondary', onClick: exportCsv }, 'Export CSV') : null),
+      h('div', { className: 'ps-card cafe-table' }, list.length ? h(React.Fragment, null,
+        h('div', { className: 'cafe-tr cafe-th meta' }, h('span', null, range[0] === 'month' ? 'Day \u00b7 time' : 'Time'), h('span', null, 'Order'), h('span', null, 'No fees'), h('span', null, 'With 12%'), h('span', null, 'Your share')),
+        list.map(function (o) {
+          var b = baseTotal(o), sh = o.servicePct ? shareTotal(o) : b;
+          return h('div', { key: o.id, className: 'cafe-tr body' + (o.paid ? '' : ' is-unpaid') },
+            h('span', null, (range[0] === 'month' ? dayText(o.createdAt) + ' \u00b7 ' : '') + clock(o.createdAt)),
+            h('span', { className: 'cafe-ord' }, h('span', { className: 'order-no' }, o.id), h('span', { className: 'meta' }, itemsShort(o) + (o.paid ? '' : ' \u00b7 not paid'))),
+            h('span', { className: 'price' }, fmt(b)), h('span', { className: 'price' }, fmt(orderTotal(o))), h('span', { className: 'price is-share' }, fmt(sh)));
+        }),
+        h('div', { className: 'cafe-tr cafe-total' }, h('span', { className: 'sticker' }, 'TOTAL'), h('span', { className: 'meta' }, list.length + (list.length === 1 ? ' order' : ' orders')), h('span', { className: 'price' }, fmt(base)), h('span', { className: 'price' }, fmt(cust)), h('span', { className: 'price is-share' }, fmt(share))))
+        : h('div', { className: 'empty meta' }, 'No cafe orders ' + (range[0] === 'today' ? 'today yet.' : 'on ' + label + '.'))));
+  }
+  function itemsShort(o) { return (o.lines || []).filter(function (l) { return l.state !== 'void'; }).map(function (l) { return l.qty + '\u00d7 ' + (l.short || l.name) + (l.size && SIZE_SHORT[l.size] ? ' ' + SIZE_SHORT[l.size] : ''); }).join(', '); }
+  var SIZE_SHORT = { Medium: 'S', Regular: 'L', NutellaSmall: 'S' };
 
   /* ------------------------------------------------------------------ staff login */
   function Shell(props) {
