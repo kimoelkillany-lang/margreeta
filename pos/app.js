@@ -443,6 +443,35 @@
     return s[0] ? h('div', { className: 'toast ps-card', role: 'status' }, s[0].t) : null;
   }
 
+  /* ------------------------------------------------------------------ "Update ready" banner */
+  // A tablet can keep the POS open for days and never load a new version. Every 2 minutes (and whenever the screen
+  // comes back on) the POS asks the server for index.html and compares the version stamps (?v=…) of its files.
+  // If they changed, a banner offers to reload. Nothing reloads by itself, so an order being typed is never lost.
+  function fileStamps(html) { var m = {}, re = /(app\.js|components\.js|pos\.css)\?v=([\w-]+)/g, x; while ((x = re.exec(html))) m[x[1]] = x[2]; return m; }
+  var myStamps = fileStamps(Array.prototype.map.call(document.querySelectorAll('script[src],link[href]'), function (e) { return e.getAttribute('src') || e.getAttribute('href'); }).join(' '));
+  function UpdateBanner() {
+    var ready = useState(false);
+    useEffect(function () {
+      if (!Object.keys(myStamps).length) return;
+      var stop = false;
+      function check() {
+        if (stop || document.visibilityState !== 'visible' || !navigator.onLine) return;
+        fetch('index.html?check=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+          var now = fileStamps(html); if (!Object.keys(now).length) return;
+          if (Object.keys(now).some(function (k) { return myStamps[k] && now[k] !== myStamps[k]; })) ready[1](true);
+        }).catch(function () {});
+      }
+      var id = setInterval(check, 120000), t = setTimeout(check, 15000);
+      document.addEventListener('visibilitychange', check);
+      return function () { stop = true; clearInterval(id); clearTimeout(t); document.removeEventListener('visibilitychange', check); };
+    }, []);
+    if (!ready[0]) return null;
+    return h('div', { className: 'update-banner ps-card', role: 'status' },
+      h('span', { className: 'body' }, '\u2728 A new version of the POS is ready.'),
+      h(M.Button, { variant: 'primary', onClick: function () { location.reload(); } }, 'Update now'),
+      h('button', { className: 'link', onClick: function () { ready[1](false); } }, 'Later'));
+  }
+
   /* ------------------------------------------------------------------ item sheet */
   function ItemSheet(props) {
     var item = props.item, isDrink = !!item.variants, editing = props.line;
@@ -1430,6 +1459,7 @@
       tillOpen[0] ? h(TillSheet, { onClose: function () { tillOpen[1](false); } }) : null,
       h(WebOrderAlert, { onOpen: function () { go('kitchen'); } }),
       h(DoughAlarm),
+      h(UpdateBanner),
       h(Toast));
   }
 
