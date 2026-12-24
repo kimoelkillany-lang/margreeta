@@ -736,6 +736,38 @@
 
   /* ------------------------------------------------------------------ counter */
   function emptyDraft() { var d = lsGet('mg-pos-draft-meta', {}); return { id: null, channel: COUNTER_CHANNELS.indexOf(d.channel) >= 0 ? d.channel : 'clubhouse', customer: '', phone: '', compound: '', unit: '', lines: [] }; }
+  // Customer book: every customer seen in past orders (phone -> latest full name, and last delivery address).
+  // Built from the orders already loaded, plus one read of all orders per session so older customers are found too.
+  var custAll = null, custLoading = false;
+  function loadCustomers() {
+    if (custAll || custLoading || !Store.db) return; custLoading = true;
+    Store.db.collection('orders').get().then(function (snap) {
+      custAll = snap.docs.map(function (d) { var o = d.data(); return { id: o.id || d.id, phone: o.phone, customer: o.customer, compound: o.compound, unit: o.unit, createdAt: o.createdAt, channel: o.channel, fulfillment: o.fulfillment }; });
+      emit();
+    }).catch(function () { custLoading = false; });
+  }
+  function customerBook() {
+    var by = {}, seen = {}, src = Object.keys(Store.orders).map(function (k) { return Store.orders[k]; }).concat(custAll || []);
+    src.forEach(function (o) {
+      if (!phoneOk(o.phone) || seen[o.id]) return; seen[o.id] = true;
+      var c = by[o.phone] || (by[o.phone] = { phone: o.phone, name: '', last: 0, nameAt: 0, compound: '', unit: '', addrAt: 0, n: 0 });
+      var t = o.createdAt || 0; c.n++; if (t > c.last) c.last = t;
+      if (nameOk(o.customer) && t >= c.nameAt) { c.name = String(o.customer).trim(); c.nameAt = t; }
+      if ((o.channel === 'delivery' || o.fulfillment === 'delivery') && o.compound && t >= c.addrAt) { c.compound = o.compound; c.unit = o.unit || ''; c.addrAt = t; }
+    });
+    return by;
+  }
+  function custMatches(book, name, phone) {
+    var words = normName(name).split(' ').filter(Boolean), digits = phone || '';
+    if (!words.length && digits.length < 3) return [];
+    return Object.keys(book).map(function (k) { return book[k]; }).filter(function (c) {
+      if (!c.name) return false;
+      if (words.length && !words.every(function (w) { return normName(c.name).indexOf(w) >= 0; })) return false;
+      if (digits && c.phone.indexOf(digits) < 0) return false;
+      return true;
+    }).sort(function (a, b) { return b.last - a.last; }).slice(0, 5);
+  }
+
   function Counter(props) {
     var S = useStore();
     var draft = props.draft, setDraft = props.setDraft;
@@ -747,6 +779,18 @@
     var unsent = draft.lines.filter(function (l) { return l.state === 'new'; }).length;
     var existing = draft.id ? S.orders[draft.id] : null;
     var loy = useLoyalty(draft.phone, draft.id);
+    useEffect(function () { loadCustomers(); }, []);
+    var anonCh = NO_CUSTOMER.indexOf(draft.channel) >= 0, book = anonCh ? {} : customerBook(), known = book[draft.phone];
+    var picked = known && known.name && normName(known.name) === normName(draft.customer);
+    var sugg = anonCh || picked || draft.id ? [] : custMatches(book, phoneOk(draft.phone) ? '' : draft.customer, phoneOk(draft.phone) ? '' : draft.phone);
+    function withAddr(p, c) { if (draft.channel === 'delivery' && c.compound && !draft.compound) { p.compound = c.compound; if (!draft.unit) p.unit = c.unit; } return p; }
+    function pickCustomer(c) { set(withAddr({ customer: c.name, phone: c.phone, autoName: c.name }, c)); }
+    function typePhone(v) {
+      var ph = cleanPhone(v), c = book[ph], p = { phone: ph };
+      // A known number fills the name (unless a different name was typed by hand).
+      if (phoneOk(ph) && c && c.name && (!draft.customer.trim() || draft.customer === draft.autoName)) withAddr(Object.assign(p, { customer: c.name, autoName: c.name }), c);
+      set(p);
+    }
     var soldIds = Object.keys(S.soldOut || {}).filter(function (k) { return BY_ID[k]; });
     function set(p) { setDraft(Object.assign({}, draft, p)); }
     function addLine(l) {
@@ -813,7 +857,12 @@
           })),
           NO_CUSTOMER.indexOf(draft.channel) >= 0 ? h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Cafe order · no customer name or phone needed') : h('div', { className: 'fields' },
             h('input', { id: 'cust-name', className: 'field', placeholder: 'Customer full name', autoComplete: 'off', value: draft.customer, onChange: function (e) { set({ customer: e.target.value }); }, 'aria-label': 'Customer full name', 'aria-invalid': checked[0] && !nameOk(draft.customer) ? 'true' : undefined }),
-            h('input', { id: 'cust-phone', className: 'field', placeholder: 'Phone (11 digits)', inputMode: 'numeric', autoComplete: 'off', value: draft.phone, onChange: function (e) { set({ phone: cleanPhone(e.target.value) }); }, 'aria-label': 'Phone, 11 digits', 'aria-invalid': checked[0] && !phoneOk(draft.phone) ? 'true' : undefined }),
+            h('input', { id: 'cust-phone', className: 'field', placeholder: 'Phone (11 digits)', inputMode: 'numeric', autoComplete: 'off', value: draft.phone, onChange: function (e) { typePhone(e.target.value); }, 'aria-label': 'Phone, 11 digits', 'aria-invalid': checked[0] && !phoneOk(draft.phone) ? 'true' : undefined }),
+            sugg.length ? h('div', { className: 'cust-suggest', role: 'listbox', 'aria-label': 'Known customers' }, sugg.map(function (c) {
+              return h('button', { key: c.phone, type: 'button', role: 'option', className: 'cust-opt ps-press', onClick: function () { pickCustomer(c); } },
+                h('span', { className: 'item' }, c.name), h('span', { className: 'order-no' }, c.phone), h('span', { className: 'meta' }, c.n + (c.n === 1 ? ' order' : ' orders')));
+            })) : null,
+            picked && draft.customer === draft.autoName && !draft.id ? h('div', { className: 'meta cust-known' }, '\u2713 Returning customer \u00b7 ' + known.n + (known.n === 1 ? ' order' : ' orders') + ' \u00b7 last ' + dayText(known.last)) : null,
             draft.channel === 'delivery' ? h('select', { id: 'compound', className: 'field', value: COMPOUNDS.indexOf(draft.compound) >= 0 ? draft.compound : (draft.compound || draft.otherCompound ? '__other' : ''), onChange: function (e) { var v = e.target.value; set(v === '__other' ? { compound: '', otherCompound: true } : { compound: v, otherCompound: false }); }, 'aria-label': 'Compound' },
               h('option', { value: '' }, 'Compound…'), COMPOUNDS.map(function (c) { return h('option', { key: c, value: c }, c); }), h('option', { value: '__other' }, 'Other…')) : null,
             draft.channel === 'delivery' && (draft.otherCompound || (draft.compound && COMPOUNDS.indexOf(draft.compound) < 0)) ? h('input', { id: 'compound-other', className: 'field', placeholder: 'Compound / area name', autoComplete: 'off', value: draft.compound, onChange: function (e) { set({ compound: e.target.value.slice(0, 80), otherCompound: true }); }, 'aria-label': 'Other compound or area' }) : null,

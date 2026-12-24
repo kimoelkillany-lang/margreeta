@@ -495,3 +495,15 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 @keyframes total-pop { from { transform: scale(1.12); } }
 @media (max-width: 480px) { .drawer { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .drawer, .note, .cash-total-n { animation: none; } }
+
+/* ---------- Known customers (name ↔ phone lookup) ---------- */
+.cust-suggest, .cust-known { grid-column: 1 / -1; }
+.cust-suggest { display: flex; flex-direction: column; border: var(--edge-width) solid var(--edge); border-radius: var(--radius-sm); background: var(--surface-raised); overflow: hidden; }
+.cust-opt { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-2); align-items: center; text-align: left; padding: 10px 12px; min-height: 44px; background: transparent; border: 0; border-bottom: 1px dashed var(--ink-muted); color: var(--ink); cursor: pointer; font: inherit; }
+.cust-opt:last-child { border-bottom: 0; }
+.cust-opt:hover, .cust-opt:focus-visible { background: var(--surface-sunken); }
+.cust-opt .order-no { font-size: 15px; }
+.cust-opt .meta { white-space: nowrap; }
+.cust-opt .item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cust-opt .meta { color: var(--ink-muted); }
+.cust-known { color: var(--basil); }
