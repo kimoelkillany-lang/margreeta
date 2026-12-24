@@ -98,6 +98,14 @@
   }
   function serviceFor(base, pct) { return pct ? Math.round(Math.max(0, base) * pct / 100) : 0; }
   function serviceAmt(o) { return serviceFor(grossTotal(o) - (Number(o.discount) || 0) - loyaltyAmt(o), Number(o.servicePct) || 0); }
+  // How much of a paid order came in by each method. A split payment ('split') is part cash (in the till), rest InstaPay.
+  function payMethod(o) { return (o.payment && o.payment.method) || 'cash'; }
+  function paidBy(o, m) {
+    var t = orderTotal(o), pm = payMethod(o);
+    if (pm === 'split') { var c = Math.min(t, Number(o.payment.cash) || 0); return m === 'cash' ? c : m === 'instapay' ? t - c : 0; }
+    return pm === m ? t : 0;
+  }
+  function refundBy(o, m) { var r = o.refund; if (!r) return 0; if (r.method === 'split') return m === 'cash' ? Number(r.cash) || 0 : m === 'instapay' ? Number(r.instapay) || 0 : 0; return (r.method || 'cash') === m ? Number(r.amount) || 0 : 0; }
   function orderTotal(o) { var base = Math.max(0, grossTotal(o) - (Number(o.discount) || 0) - loyaltyAmt(o)); return base + serviceFor(base, Number(o.servicePct) || 0); }
   // Checkout discounts (Take payment): none, 10%, 15% or 20% of the items. Website promo codes (LOYAL10/LOYAL20) map onto the same choices.
   var DISCOUNTS = [0, 10, 15, 20];
@@ -276,7 +284,7 @@
   // Copy of an order for the partner's Sales view: amounts and items only, no customer name, phone, address or notes.
   function toSale(o) {
     return { id: o.id, createdAt: o.createdAt, paidAt: o.paidAt || null, paid: !!o.paid, status: o.status, channel: o.channel,
-      method: o.paid && o.payment ? o.payment.method || 'cash' : (o.payLater ? 'later' : ''), charity: !!o.charity,
+      method: o.paid && o.payment ? o.payment.method || 'cash' : (o.payLater ? 'later' : ''), charity: !!o.charity, cashPart: o.paid ? paidBy(o, 'cash') : 0, instaPart: o.paid ? paidBy(o, 'instapay') : 0,
       gross: grossTotal(o), discount: (Number(o.discount) || 0) + loyaltyAmt(o), total: orderTotal(o), updatedAt: o.updatedAt || Date.now(),
       items: (o.lines || []).filter(function (l) { return l.state !== 'void'; }).map(function (l) { return { name: l.name, size: l.size || '', qty: l.qty, unit: l.unit }; }) };
   }
@@ -496,6 +504,13 @@
     var r50 = Math.ceil(total / 50) * 50, r100 = Math.ceil(total / 100) * 100, r200 = Math.ceil((total + 1) / 200) * 200;
     var quick = [total, r50 === total ? r50 + 50 : r50, r100 > r50 ? r100 : r100 + 100, r200].filter(function (v, i, a) { return a.indexOf(v) === i; }).slice(0, 3);
     var tendered = Number(cash[0] || 0);
+    var split = method[0] === 'split', splitCash = Math.min(tendered, total), splitInsta = total - splitCash, splitOk = splitCash > 0 && splitCash < total;
+    var half = Math.round(total / 2 / 50) * 50, squick = [half, Math.floor(total / 100) * 100, Math.floor(total / 200) * 200].filter(function (v, i, a) { return v > 0 && v < total && a.indexOf(v) === i; }).slice(0, 3);
+    function finishSplit() {
+      if (!splitOk) { toast('Type the cash part: more than 0 and less than ' + egp(total) + '.'); return; }
+      var res = { method: 'split', cash: splitCash, instapay: splitInsta, tendered: splitCash, change: 0 };
+      done[1](Object.assign({ total: total, earned: earnedNow }, res)); props.onPaid(res, { pct: pct[0], amount: discount, free: freeObj });
+    }
     function finish(m, t) { var res = { method: m, tendered: t, change: Math.max(0, t - total) }; done[1](Object.assign({ total: total, earned: earnedNow }, res)); props.onPaid(res, { pct: pct[0], amount: discount, free: freeObj }); }
     // Pay later: the order goes to the kitchen and is saved as owed; payment is taken later from Orders.
     // Charity: free order (EGP 0); the pizzas' value is kept as a 100% discount so reports can show what was given.
@@ -516,6 +531,11 @@
             h('div', { className: 'sticker', style: { color: 'var(--ink-muted)' } }, 'TO PAY LATER'),
             h('div', { className: 'amount big-change' }, egp(done[0].total)),
             h('div', { className: 'body', style: { color: 'var(--ink-muted)' } }, (props.order.customer || '') + (props.order.phone ? ' · ' + props.order.phone : '') + ' · take payment in Orders when it comes in.')) :
+          done[0].method === 'split' ? h(React.Fragment, null,
+            h('div', { className: 'sticker', style: { color: 'var(--ink-muted)' } }, 'PAID ' + egp(done[0].total) + ' · SPLIT'),
+            h('div', { className: 'split-done' },
+              h('div', null, h('span', { className: 'sticker' }, 'CASH · IN THE TILL'), h('span', { className: 'amount' }, egp(done[0].cash))),
+              h('div', null, h('span', { className: 'sticker' }, 'INSTAPAY'), h('span', { className: 'amount' }, egp(done[0].instapay))))) :
           done[0].method === 'cash' ? h(React.Fragment, null,
             h('div', { className: 'sticker', style: { color: 'var(--ink-muted)' } }, 'CHANGE DUE'),
             h('div', { className: 'amount big-change' }, egp(done[0].change)),
@@ -543,16 +563,21 @@
               h('span', { className: 'meta' }, (freeObj || cheap).item + ((freeObj || cheap).size ? ' ' + sizeShort((freeObj || cheap).size) : '') + ' −' + fmt((freeObj || cheap).amount) + (pre ? ' · already applied' : ''))) : null,
             h(M.OrderTotals, { subtotal: gross, discount: discount + free, discountLabel: charity ? 'Charity (free)' : free && discount ? 'Free pizza (8th) + ' + discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }) : free ? 'Free pizza (8th pizza)' : discountLabel({ discountPct: pct[0], promoCode: props.order.promoCode }), service: svcPct ? service : null, serviceLabel: 'Cafe service ' + svcPct + '%', total: total }),
             svcPct && !charity ? h(CafeSplit, { base: gross - free - discount, svcPct: svcPct, sharePct: props.order.sharePct }) : null,
-            h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Payment method' }, [['cash', 'Cash'], ['instapay', 'InstaPay']].concat(props.onPayLater ? [['later', 'Pay later']] : []).concat([['charity', 'Charity']]).map(function (m) {
-              return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
+            h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Payment method' }, [['cash', 'Cash'], ['instapay', 'InstaPay'], ['split', 'Cash + InstaPay']].concat(props.onPayLater ? [['later', 'Pay later']] : []).concat([['charity', 'Charity']]).map(function (m) {
+              return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { if (m[0] !== method[0]) cash[1](''); method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
             })),
             method[0] === 'cash' ? h('div', { className: 'ps-col', style: { gap: '2px' } },
               h('span', { className: 'sticker', style: { color: 'var(--ink-muted)' } }, 'CHANGE'),
               h('span', { className: 'amount' }, tendered >= total ? fmt(tendered - total) : '—'),
               tendered > 0 && tendered < total ? h('span', { className: 'meta', style: { color: 'var(--red-ink)' } }, 'Short by ' + egp(total - tendered)) : null) :
+              split ? h('div', { className: 'split-box ps-card' },
+                h('div', { className: 'split-row' }, h('span', null, 'Cash (goes in the till)'), h('span', { className: 'price' }, tendered ? egp(splitCash) : '\u2014')),
+                h('div', { className: 'split-row' }, h('span', null, 'InstaPay (the rest)'), h('span', { className: 'price' }, tendered ? egp(splitInsta) : '\u2014')),
+                tendered >= total ? h('span', { className: 'meta', style: { color: 'var(--red-ink)' } }, 'The cash part must be less than ' + egp(total) + '. For all cash, choose Cash.') : null) :
               method[0] === 'later' ? h(M.Button, { variant: 'send', size: 'lg', block: true, onClick: later }, 'Confirm pay later · ' + egp(total)) :
               charity ? h(M.Button, { variant: 'send', size: 'lg', block: true, onClick: giveCharity }, 'Confirm charity · free (value ' + egp(gross) + ')') :
               h(M.Button, { variant: 'primary', size: 'lg', block: true, onClick: function () { finish(method[0], total); } }, 'Confirm ' + (method[0] === 'card' ? 'card' : 'InstaPay') + ' paid')),
+          split ? h(M.Keypad, { value: cash[0], onChange: function (v) { cash[1](v.replace(/\..*/, '')); }, quick: squick, label: 'Cash part', submitLabel: splitOk ? 'Confirm · ' + fmt(splitCash) + ' cash + ' + fmt(splitInsta) + ' InstaPay' : 'Confirm split', onSubmit: finishSplit }) :
           method[0] === 'cash' ? h(M.Keypad, { value: cash[0], onChange: function (v) { cash[1](v.replace(/\..*/, '')); }, quick: quick, label: 'Cash received', submitLabel: 'Take cash', onSubmit: function () { if (tendered < total) { toast('Cash received is less than the total.'); return; } finish('cash', tendered); } }) : null)));
   }
 
@@ -957,7 +982,7 @@
 
   /* ------------------------------------------------------------------ orders */
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  var PAY_LABEL = { cash: 'Cash', card: 'Card', instapay: 'InstaPay', charity: 'Charity' };
+  var PAY_LABEL = { cash: 'Cash', card: 'Card', instapay: 'InstaPay', charity: 'Charity', split: 'Cash + InstaPay' };
   function inMonth(ts, ym) { var d = new Date(ts); return d.getFullYear() === ym[0] && d.getMonth() === ym[1]; }
   function isPizza(l) { return BY_ID[l.itemId] && !BY_ID[l.itemId].variants; }
   function live(o) { return o.status !== 'void'; }
@@ -1014,7 +1039,7 @@
     var anyMini = pizzaRows.some(function (r) { return r.Mini > 0; }); // Mini no longer sold; column only shows for months that had Mini orders
     var drinkRows = MENU.filter(function (m) { return items[m.id] && items[m.id].drink; }).map(function (m) { return items[m.id]; }).sort(function (a, b) { return b.qty - a.qty; });
     var sum = function (arr, k) { return arr.reduce(function (a, x) { return a + x[k]; }, 0); };
-    var pay = {}; s.paid.forEach(function (o) { var m = (o.payment && o.payment.method) || 'cash'; pay[m] = pay[m] || { n: 0, v: 0 }; pay[m].n++; pay[m].v += orderTotal(o); });
+    var pay = {}; s.paid.forEach(function (o) { ['cash', 'card', 'instapay'].forEach(function (m) { var v = paidBy(o, m); if (!v) return; pay[m] = pay[m] || { n: 0, v: 0 }; pay[m].n++; pay[m].v += v; }); });
     var chan = {}; s.orders.forEach(function (o) { chan[o.channel] = chan[o.channel] || { n: 0, v: 0 }; chan[o.channel].n++; chan[o.channel].v += orderTotal(o); });
     var unpaid = s.orders.filter(function (o) { return !o.paid; }), voided = all.filter(function (o) { return !live(o); });
     var unpaidV = unpaid.reduce(function (a, o) { return a + orderTotal(o); }, 0);
@@ -1079,7 +1104,7 @@
     var shown = scoped.filter(function (o) { return filt[0] === 'all' || (filt[0] === 'unpaid' ? !o.paid && o.status !== 'void' : filt[0] === 'active' ? (o.status === 'kitchen' || o.status === 'ready' || o.status === 'open') : o.status === 'done'); });
     var t = summarize(scoped);
     // Today's money split by how it was paid (owner only), plus what is still waiting to be paid.
-    function byMethod(m) { var l = t.paid.filter(function (o) { return ((o.payment && o.payment.method) || 'cash') === m; }); return [egp(l.reduce(function (a, o) { return a + orderTotal(o); }, 0)), l.length + (l.length === 1 ? ' order' : ' orders')]; }
+    function byMethod(m) { var l = t.paid.filter(function (o) { return paidBy(o, m) > 0; }); return [egp(l.reduce(function (a, o) { return a + paidBy(o, m); }, 0)), l.length + (l.length === 1 ? ' order' : ' orders')]; }
     var waiting = t.orders.filter(function (o) { return live(o) && !o.paid && !o.charity; });
     function setRange(r) { range[1](r); lsSet('mg-pos-range', r); }
     function shift(n) { var y = ym[0][0], m = ym[0][1] + n; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } ym[1]([y, m]); }
@@ -1137,6 +1162,7 @@
           isOpen ? h('div', { className: 'orow-detail' },
             h('ul', { className: 'body o-lines' }, (o.lines || []).map(function (l) { return h('li', { key: l.key, style: l.state === 'void' ? { textDecoration: 'line-through', color: 'var(--ink-muted)' } : null }, l.qty + '× ' + l.name + ' · ' + sizeName(l.size) + (l.extras.length ? ' · ' + l.extras.map(function (e) { return e[0]; }).join(', ') : '') + (l.note ? ' — “' + l.note + '”' : '') + '  ' + fmt(l.unit * l.qty)); })),
             o.phone ? h('div', { className: 'meta' }, 'Phone: ' + o.phone) : null,
+            o.paid && payMethod(o) === 'split' ? h('div', { className: 'meta' }, 'Paid split: ' + egp(paidBy(o, 'cash')) + ' cash (till) \u00b7 ' + egp(paidBy(o, 'instapay')) + ' InstaPay') : null,
             serviceAmt(o) > 0 ? h('div', { className: 'meta' }, 'Cafe: order ' + egp(baseTotal(o)) + ' \u00b7 with ' + o.servicePct + '% ' + egp(orderTotal(o)) + ' \u00b7 your share (' + (o.sharePct || SHARE_PCT) + '%) ' + egp(shareTotal(o))) : null,
             o.loyaltyFree ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, '🎁 ' + freeLabel(o.loyaltyFree) + ' −' + egp(o.loyaltyFree.amount)) : null,
             o.charity ? h('div', { className: 'meta', style: { color: 'var(--basil)' } }, 'Charity pizza · free · value ' + egp(grossTotal(o))) :
@@ -1151,7 +1177,7 @@
             o.status !== 'void' && o.paid && voidAsk[0] === o.id ? h('div', { className: 'void-confirm', role: 'alert' },
               h('span', { className: 'body' }, 'Void ' + orderName(o) + '\u2019s order of ' + egp(orderTotal(o)) + '? ' + (o.charity ? 'It was a charity order.' : 'Give the ' + egp(orderTotal(o)) + ' back to the customer (' + (PAY_LABEL[(o.payment && o.payment.method) || 'cash'] || 'Paid') + ').') + ' It will be removed from sales and reports.'),
               h('div', { className: 'o-actions' },
-                h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { var n = clone(o); n.status = 'void'; n.voidedAt = Date.now(); n.refund = { amount: orderTotal(o), method: (o.payment && o.payment.method) || 'cash' }; saveOrder(n); voidAsk[1](null); toast(orderName(o) + ' voided \u00b7 refund ' + egp(orderTotal(o))); } }, 'Yes, void it'),
+                h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { var n = clone(o); n.status = 'void'; n.voidedAt = Date.now(); n.refund = { amount: orderTotal(o), method: (o.payment && o.payment.method) || 'cash', cash: paidBy(o, 'cash'), instapay: paidBy(o, 'instapay') }; saveOrder(n); voidAsk[1](null); toast(orderName(o) + ' voided \u00b7 refund ' + egp(orderTotal(o))); } }, 'Yes, void it'),
                 h(M.Button, { variant: 'quiet', onClick: function () { voidAsk[1](null); } }, 'Keep it'))) : null,
             o.status === 'void' && o.refund ? h('div', { className: 'meta', style: { color: 'var(--red-ink)' } }, 'Voided after payment \u00b7 refunded ' + egp(o.refund.amount) + ' (' + (PAY_LABEL[o.refund.method] || o.refund.method) + ')') : null) : null);
       }) : h('div', { className: 'empty' }, h('div', { className: 'note', style: { color: 'var(--brand-red)' } }, 'no orders here yet'), h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, range[0] === 'today' ? 'Ring one up on the Counter and send it to the kitchen.' : 'Nothing was rung up in ' + MONTHS[ym[0][1]] + '.'))),
@@ -1413,20 +1439,21 @@
     function inShift(ts) { return ts && ts >= from && ts <= to; }
     var paid = all.filter(function (o) { return o.paid && inShift(payTime(o)); });
     function sum(l, f) { return l.reduce(function (a, o) { return a + (f ? f(o) : orderTotal(o)); }, 0); }
-    function by(m) { return paid.filter(function (o) { return !o.charity && ((o.payment && o.payment.method) || 'cash') === m; }); }
+    function by(m) { return paid.filter(function (o) { return !o.charity && paidBy(o, m) > 0; }); }
     var cash = by('cash'), insta = by('instapay'), card = by('card'), charity = paid.filter(function (o) { return o.charity; });
     var refunds = all.filter(function (o) { return o.status === 'void' && o.refund && inShift(o.voidedAt); });
-    var cashRefunds = refunds.filter(function (o) { return (o.refund.method || 'cash') === 'cash'; });
+    var cashRefunds = refunds.filter(function (o) { return refundBy(o, 'cash') > 0; });
     var moves = t.moves || [], cashIn = sum(moves.filter(function (m) { return m.type === 'in'; }), function (m) { return Number(m.amount) || 0; }),
       cashOut = sum(moves.filter(function (m) { return m.type === 'out'; }), function (m) { return Number(m.amount) || 0; });
     var made = all.filter(function (o) { return inShift(o.createdAt); });
     var later = made.filter(function (o) { return live(o) && !o.paid && !o.charity; });
     var voided = made.filter(function (o) { return o.status === 'void'; });
-    var opening = Number(t.opening) || 0, cashSales = sum(cash), refundCash = sum(cashRefunds, function (o) { return Number(o.refund.amount) || 0; });
-    return { from: from, to: to, opening: opening, cashSales: cashSales, cashOrders: cash.length, instaSales: sum(insta), instaOrders: insta.length,
-      cardSales: sum(card), cardOrders: card.length, charityOrders: charity.length, refundCash: refundCash, refunds: cashRefunds.length,
+    var opening = Number(t.opening) || 0, cashSales = sum(cash, function (o) { return paidBy(o, 'cash'); }), refundCash = sum(cashRefunds, function (o) { return refundBy(o, 'cash'); });
+    var instaSales = sum(insta, function (o) { return paidBy(o, 'instapay'); }), cardSales = sum(card, function (o) { return paidBy(o, 'card'); });
+    return { from: from, to: to, opening: opening, cashSales: cashSales, cashOrders: cash.length, instaSales: instaSales, instaOrders: insta.length,
+      cardSales: cardSales, cardOrders: card.length, charityOrders: charity.length, refundCash: refundCash, refunds: cashRefunds.length,
       cashIn: cashIn, cashOut: cashOut, expected: opening + cashSales - refundCash + cashIn - cashOut,
-      sales: sum(cash) + sum(insta) + sum(card), orders: paid.length - charity.length,
+      sales: cashSales + instaSales + cardSales, orders: paid.length - charity.length,
       discounts: sum(paid, function (o) { return o.charity ? 0 : (Number(o.discount) || 0) + loyaltyAmt(o); }),
       service: sum(paid, function (o) { return serviceAmt(o); }),
       laterOrders: later.length, laterAmount: sum(later), voided: voided.length };
