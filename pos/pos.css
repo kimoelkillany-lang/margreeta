@@ -495,3 +495,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 @keyframes total-pop { from { transform: scale(1.12); } }
 @media (max-width: 480px) { .drawer { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .drawer, .note, .cash-total-n { animation: none; } }
+
+/* ---------- Cafe: order / with 12% / your 3% ---------- */
+.cafe-split { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; background: var(--surface-sunken); }
+.cafe-split-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-2); align-items: baseline; }
+.cafe-split-row .meta { color: var(--ink-muted); }
+.cafe-split-row .price { min-width: 92px; text-align: right; }
+.cafe-split-row.is-share { color: var(--basil); border-top: 1px dashed var(--ink-muted); padding-top: 4px; }
