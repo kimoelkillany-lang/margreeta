@@ -530,3 +530,9 @@ button.cafe-tr { cursor: pointer; }
 .cafe-ord .meta { color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cafe-total { border-bottom: 0; border-top: 2px solid var(--edge); font-weight: 800; }
 @media (max-width: 640px) { .cafe-tr { grid-template-columns: 52px minmax(0, 1fr) repeat(3, minmax(52px, auto)); font-size: 13px; } }
+
+/* ---------- Split payment: part cash, part InstaPay ---------- */
+.split-box { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; background: var(--surface-sunken); }
+.split-row { display: flex; justify-content: space-between; gap: var(--space-2); }
+.split-done { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); margin: var(--space-2) 0; }
+.split-done > div { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px; border: var(--edge-width) solid var(--edge); border-radius: var(--radius-sm); }
