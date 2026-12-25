@@ -1558,7 +1558,9 @@
 
   function TillSheet(props) {
     var S = useStore(), t = S.till && S.till.open ? S.till : null;
-    var step = useState(t ? 'open' : 'start'), count = useState({}), note = useState(''), move = useState(null), amt = useState(''), why = useState(''), done = useState(null), busy = useState(false);
+    // Cash kept in the till at the last close is filled in as the next opening cash (it stays in the drawer).
+    var carry = !t && S.till && S.till.carry && Number(S.till.carry.amount) > 0 ? S.till.carry : null;
+    var step = useState(t ? 'open' : 'start'), count = useState(function () { return carry ? Object.assign({}, carry.count || { other: String(carry.amount) }) : {}; }), taken = useState(''), note = useState(''), move = useState(null), amt = useState(''), why = useState(''), done = useState(null), busy = useState(false);
     function close() { props.onClose(); }
     function openTill() {
       var opening = countTotal(count[0]), now = Date.now();
@@ -1582,15 +1584,15 @@
     }
     function closeTill() {
       if (busy[0]) return; busy[1](true);
-      var end = Date.now(), r = tillReport(t, end), counted = countTotal(count[0]), diff = counted - r.expected;
-      var rep = Object.assign({}, r, { id: t.id, openedBy: t.openedBy, closedBy: Store.who || 'Owner', openedAt: t.openedAt, closedAt: end, counted: counted, diff: diff, note: note[0].trim().slice(0, 300), count: count[0], moves: t.moves || [] });
-      var ym = dayKey(end).slice(0, 7), line = { id: t.id, openedAt: t.openedAt, closedAt: end, openedBy: t.openedBy, closedBy: rep.closedBy, opening: r.opening, expected: r.expected, counted: counted, diff: diff, sales: r.sales, cashSales: r.cashSales, instaSales: r.instaSales, note: rep.note };
+      var end = Date.now(), r = tillReport(t, end), counted = countTotal(count[0]), diff = counted - r.expected, out = Math.min(counted, Number(taken[0]) || 0), kept = counted - out;
+      var rep = Object.assign({}, r, { id: t.id, openedBy: t.openedBy, closedBy: Store.who || 'Owner', openedAt: t.openedAt, closedAt: end, counted: counted, diff: diff, note: note[0].trim().slice(0, 300), count: count[0], moves: t.moves || [], taken: out, kept: kept });
+      var ym = dayKey(end).slice(0, 7), line = { id: t.id, openedAt: t.openedAt, closedAt: end, openedBy: t.openedBy, closedBy: rep.closedBy, opening: r.opening, expected: r.expected, counted: counted, diff: diff, sales: r.sales, cashSales: r.cashSales, instaSales: r.instaSales, note: rep.note, taken: out, kept: kept };
       var db = Store.db;
-      var p = db ? Promise.all([db.doc('menu/till-' + t.id).set(rep), db.doc('menu/till-log-' + ym).set({ e: firebase.firestore.FieldValue.arrayUnion(line) }, { merge: true }), db.doc('menu/till-current').set({ open: false, last: line })])
-        : Promise.resolve(lsSet('mg-pos-till', { open: false, last: line }));
-      Store.till = { open: false, last: line }; emit();
+      var p = db ? Promise.all([db.doc('menu/till-' + t.id).set(rep), db.doc('menu/till-log-' + ym).set({ e: firebase.firestore.FieldValue.arrayUnion(line) }, { merge: true }), db.doc('menu/till-current').set({ open: false, last: line, carry: { amount: kept, count: out ? null : count[0] } })])
+        : Promise.resolve(lsSet('mg-pos-till', { open: false, last: line, carry: { amount: kept, count: out ? null : count[0] } }));
+      Store.till = { open: false, last: line, carry: { amount: kept, count: out ? null : count[0] } }; emit();
       tgSend('\ud83d\udcb5 Till closed by ' + rep.closedBy + ' (' + clock(t.openedAt) + '\u2013' + clock(end) + ')\nExpected EGP ' + r.expected + ' \u00b7 Counted EGP ' + counted + ' \u00b7 ' + diffText(diff).replace('EGP ', 'EGP ') +
-        '\nCash EGP ' + r.cashSales + ' \u00b7 InstaPay EGP ' + r.instaSales + ' \u00b7 Total sales EGP ' + r.sales + (r.cashOut ? '\nCash out EGP ' + r.cashOut : '') + (r.deliveries ? '\nDelivery fees EGP ' + r.driverFees + ' (' + r.deliveries + ') \u00b7 driver paid EGP ' + r.driverPaid : '') + (rep.note ? '\nNote: ' + rep.note : ''));
+        '\nCash EGP ' + r.cashSales + ' \u00b7 InstaPay EGP ' + r.instaSales + ' \u00b7 Total sales EGP ' + r.sales + (r.cashOut ? '\nCash out EGP ' + r.cashOut : '') + (r.deliveries ? '\nDelivery fees EGP ' + r.driverFees + ' (' + r.deliveries + ') \u00b7 driver paid EGP ' + r.driverPaid : '') + (out ? '\nTaken out EGP ' + out : '') + '\nKept in the till for next shift EGP ' + kept + (rep.note ? '\nNote: ' + rep.note : ''));
       p.catch(function () { toast('Saved on this device; it will sync when online.'); });
       done[1](rep); busy[1](false);
     }
@@ -1606,13 +1608,16 @@
       body = h(React.Fragment, null, head('Till closed', clock(d.openedAt) + ' \u2013 ' + clock(d.closedAt) + ' \u00b7 opened by ' + d.openedBy + ' \u00b7 closed by ' + d.closedBy),
         h('div', { className: 'sheet-sec' }, h(ReportRows, { r: d }),
           h('div', { className: 'ps-totals-row' }, h('span', { className: 'sticker' }, 'COUNTED'), h('span', { className: 'amount' }, egp(d.counted))),
-          h('div', { className: 'till-diff', style: { color: diffColor(d.diff), borderColor: diffColor(d.diff) } }, diffText(d.diff))),
+          h('div', { className: 'till-diff', style: { color: diffColor(d.diff), borderColor: diffColor(d.diff) } }, diffText(d.diff)),
+          d.taken ? h('div', { className: 'ps-totals-row body' }, h('span', null, 'Taken out of the till'), h('span', { className: 'price' }, '\u2212 ' + egp(d.taken))) : null,
+          h('div', { className: 'ps-totals-row till-expected' }, h('span', { className: 'sticker' }, 'KEPT IN THE TILL \u00b7 NEXT OPENING'), h('span', { className: 'amount' }, egp(d.kept)))),
         h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'Shift summary'), h(ShiftSummary, { r: d })),
         h('div', { className: 'sheet-foot' }, h(M.Button, { variant: 'primary', size: 'lg', block: true, onClick: close }, 'Done')));
     } else if (!t) {
       var last = S.till && S.till.last;
       body = h(React.Fragment, null, head('Open the till', 'Count the cash in the drawer before the first order.'),
         last ? h('div', { className: 'sheet-sec' }, h('span', { className: 'meta' }, 'Last closed ' + dayText(last.closedAt) + ' ' + clock(last.closedAt) + ' by ' + last.closedBy + ' with ' + egp(last.counted) + ' \u00b7 ', h('span', { style: { color: diffColor(last.diff) } }, diffText(last.diff)))) : null,
+        carry ? h('div', { className: 'sheet-sec carry-note' }, h('span', { className: 'body' }, '\u2713 ' + egp(carry.amount) + ' was kept in the till at the last close. It\u2019s filled in below \u2014 change it only if the drawer is different.')) : null,
         h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'Opening cash'), h(CashCount, { value: count[0], onChange: count[1], label: 'OPENING CASH' })),
         h('div', { className: 'sheet-foot' }, h(M.Button, { variant: 'primary', size: 'lg', block: true, amount: egp(counted), onClick: openTill }, 'Open till')));
     } else if (step[0] === 'count') {
@@ -1623,6 +1628,11 @@
         h('div', { className: 'sheet-sec' }, h(ReportRows, { r: r }),
           any ? h('div', { className: 'till-diff', style: { color: diffColor(diff), borderColor: diffColor(diff) } }, diffText(diff)) : null,
           any && diff !== 0 ? h('input', { className: 'field', placeholder: 'Why is it different? (optional)', value: note[0], onChange: function (e) { note[1](e.target.value); }, 'aria-label': 'Reason for difference' }) : null),
+        any ? h('div', { className: 'sheet-sec' },
+          h('span', { className: 'sticker sec-label' }, 'Keep in the till for the next shift'),
+          h('input', { className: 'field', inputMode: 'numeric', placeholder: 'Taking cash out now? Amount (EGP), or leave empty', value: taken[0], onChange: function (e) { taken[1](e.target.value.replace(/[^\d]/g, '').slice(0, 6)); }, 'aria-label': 'Cash taken out at closing' }),
+          h('div', { className: 'ps-totals-row till-expected' }, h('span', { className: 'sticker' }, 'STAYS IN THE TILL'), h('span', { className: 'amount' }, egp(Math.max(0, counted - (Number(taken[0]) || 0))))),
+          h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'This amount is saved and filled in as the opening cash next time.')) : null,
         h('div', { className: 'sheet-foot' },
           h(M.Button, { variant: 'secondary', size: 'lg', onClick: function () { step[1]('open'); } }, 'Back'),
           h(M.Button, { variant: 'primary', size: 'lg', amount: egp(counted), disabled: busy[0], onClick: closeTill }, 'Close till')));
