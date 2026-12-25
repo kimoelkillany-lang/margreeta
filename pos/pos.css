@@ -467,6 +467,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .till-hist-head span:not(:first-child), .till-hist-row span.price { text-align: right; }
 .till-hist-row { border-top: 1px dashed var(--ink-muted); padding-top: 6px; }
 @media (max-width: 560px) { .till-btn { padding-left: 10px; padding-right: 10px; } }
+@media (max-width: 900px) { .till-inside { display: none; } }
 .till-expected, .till-sheet .ps-totals-row:has(> .sticker) { color: var(--ink); }
 
 /* the drawn cash drawer */

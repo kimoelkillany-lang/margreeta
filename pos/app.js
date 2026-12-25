@@ -1452,7 +1452,7 @@
             return h('button', { key: v[0], className: 'view-btn ps-press', 'aria-current': view[0] === v[0] ? 'page' : undefined, onClick: function () { go(v[0]); } }, v[1], n ? h('span', { className: 'count' }, n) : null);
           })),
           h('div', { className: 'bar-right' },
-            till ? h('button', { className: 'view-btn ps-press till-btn' + (till.open ? ' is-open' : ' is-closed'), onClick: function () { tillOpen[1](true); }, 'aria-label': till.open ? 'Till open, tap to see or close it' : 'Till closed, tap to open it' }, till.open ? 'Till open' : 'Open till') : null,
+            till ? h('button', { className: 'view-btn ps-press till-btn' + (till.open ? ' is-open' : ' is-closed'), onClick: function () { tillOpen[1](true); }, 'aria-label': till.open ? 'Till open, tap to see or close it' : 'Till closed, tap to open it' }, till.open ? 'Till open' : 'Open till', !till.open && keptCash(till) && keptCash(till).amount ? h('span', { className: 'till-inside' }, ' \u00b7 ' + egp(keptCash(till).amount) + ' inside') : null) : null,
             h(M.StatusBadge, { status: mode[1] }, mode[0]), h('span', { className: 'time-chip price' }, clock(now[0]))))),
       h('main', { className: 'main' },
         view[0] === 'counter' ? h(Counter, { draft: draft[0], setDraft: draft[1] }) : view[0] === 'kitchen' ? h(Kitchen) : view[0] === 'cafe' ? h(CafeView) : h(Orders, { openInCounter: openInCounter, user: props.user, onSignOut: props.onSignOut })),
@@ -1468,6 +1468,14 @@
   // cash in / cash out moves. Closing counts the cash, compares it with what should be there, saves the report as
   // menu/till-<id> and adds a line to menu/till-log-YYYY-MM (owner's history), then sends a short summary to Telegram.
   var NOTES = [200, 100, 50, 20, 10, 5]; // coins and 1-pound notes go in "Coins / other"
+  // Cash that stays in the drawer while the till is closed. Saved at closing (carry); if a close was done before that
+  // existed, it falls back to the last closing count, so the amount in the drawer is never lost.
+  function keptCash(till) {
+    if (!till || till.open) return null;
+    if (till.carry && till.carry.amount != null) return { amount: Number(till.carry.amount) || 0, count: till.carry.count || null, id: till.last && till.last.id };
+    var l = till.last; if (l && l.counted != null) return { amount: Math.max(0, (Number(l.counted) || 0) - (Number(l.taken) || 0)), count: null, id: l.taken ? null : l.id };
+    return null;
+  }
   function countTotal(c) { return NOTES.reduce(function (a, n) { return a + n * (Number(c && c[n]) || 0); }, 0) + (Number(c && c.other) || 0); }
   function nOrders(n) { return n + (n === 1 ? ' order' : ' orders'); }
   function payTime(o) { return o.payment && o.payment.settled ? (o.settledAt || o.paidAt) : o.paidAt; }
@@ -1559,9 +1567,23 @@
   function TillSheet(props) {
     var S = useStore(), t = S.till && S.till.open ? S.till : null;
     // Cash kept in the till at the last close is filled in as the next opening cash (it stays in the drawer).
-    var carry = !t && S.till && S.till.carry && Number(S.till.carry.amount) > 0 ? S.till.carry : null;
-    var step = useState(t ? 'open' : 'start'), count = useState(function () { return carry ? Object.assign({}, carry.count || { other: String(carry.amount) }) : {}; }), taken = useState(''), note = useState(''), move = useState(null), amt = useState(''), why = useState(''), done = useState(null), busy = useState(false);
+    var carry = !t ? keptCash(S.till) : null; if (carry && !carry.amount) carry = null;
+    var step = useState(t ? 'open' : 'start'), count = useState(function () { return carry ? Object.assign({}, carry.count || { other: String(carry.amount) }) : {}; }), touched = useState(false), found = useState(null), taken = useState(''), note = useState(''), move = useState(null), amt = useState(''), why = useState(''), done = useState(null), busy = useState(false);
     function close() { props.onClose(); }
+    useEffect(function () {
+      if (t || touched[0] || !Store.db) return;
+      if (carry && !carry.count && carry.id) {
+        Store.db.doc('menu/till-' + carry.id).get().then(function (d) { var c = d.exists && d.data().count; if (c && countTotal(c) === carry.amount && !touched[0]) count[1](Object.assign({}, c)); }).catch(function () {});
+      } else if (!carry) {
+        // No close saved on till-current: look up the latest close in this month's or last month's till log.
+        var now = new Date(), ym = dayKey(Date.now()).slice(0, 7), prev = dayKey(new Date(now.getFullYear(), now.getMonth(), 0).getTime()).slice(0, 7);
+        Promise.all([ym, prev].map(function (k) { return Store.db.doc('menu/till-log-' + k).get().then(function (d) { return d.exists ? (d.data().e || []) : []; }).catch(function () { return []; }); })).then(function (lists) {
+          var all = lists[0].concat(lists[1]).sort(function (a, b) { return (b.closedAt || 0) - (a.closedAt || 0); }), l = all[0];
+          if (!l || touched[0]) return; var amt = l.kept != null ? l.kept : Math.max(0, (Number(l.counted) || 0) - (Number(l.taken) || 0));
+          if (amt) { found[1]({ amount: amt, closedAt: l.closedAt }); count[1]({ other: String(amt) }); }
+        });
+      }
+    }, []);
     function openTill() {
       var opening = countTotal(count[0]), now = Date.now();
       tillSave({ open: true, id: 'T' + dayKey(now).replace(/-/g, '') + '-' + uid(4), openedAt: now, openedBy: Store.who || 'Owner', opening: opening, openCount: count[0], moves: [] });
@@ -1617,8 +1639,9 @@
       var last = S.till && S.till.last;
       body = h(React.Fragment, null, head('Open the till', 'Count the cash in the drawer before the first order.'),
         last ? h('div', { className: 'sheet-sec' }, h('span', { className: 'meta' }, 'Last closed ' + dayText(last.closedAt) + ' ' + clock(last.closedAt) + ' by ' + last.closedBy + ' with ' + egp(last.counted) + ' \u00b7 ', h('span', { style: { color: diffColor(last.diff) } }, diffText(last.diff)))) : null,
+        !carry && found[0] ? h('div', { className: 'sheet-sec carry-note' }, h('span', { className: 'body' }, '\u2713 ' + egp(found[0].amount) + ' was in the till at the last close (' + dayText(found[0].closedAt) + ' ' + clock(found[0].closedAt) + '). It\u2019s filled in below.')) : null,
         carry ? h('div', { className: 'sheet-sec carry-note' }, h('span', { className: 'body' }, '\u2713 ' + egp(carry.amount) + ' was kept in the till at the last close. It\u2019s filled in below \u2014 change it only if the drawer is different.')) : null,
-        h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'Opening cash'), h(CashCount, { value: count[0], onChange: count[1], label: 'OPENING CASH' })),
+        h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'Opening cash'), h(CashCount, { value: count[0], onChange: function (c) { touched[1](true); count[1](c); }, label: 'OPENING CASH' })),
         h('div', { className: 'sheet-foot' }, h(M.Button, { variant: 'primary', size: 'lg', block: true, amount: egp(counted), onClick: openTill }, 'Open till')));
     } else if (step[0] === 'count') {
       var diff = counted - r.expected, any = Object.keys(count[0]).some(function (k) { return Number(count[0][k]); });
