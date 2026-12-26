@@ -1586,6 +1586,7 @@
     }, []);
     function openTill() {
       var opening = countTotal(count[0]), now = Date.now();
+      if (opening <= 0) { toast('Count the change in the drawer first. The till always has cash inside.'); return; }
       tillSave({ open: true, id: 'T' + dayKey(now).replace(/-/g, '') + '-' + uid(4), openedAt: now, openedBy: Store.who || 'Owner', opening: opening, openCount: count[0], moves: [] });
       toast('Till opened with ' + egp(opening)); close();
     }
@@ -1607,6 +1608,8 @@
     function closeTill() {
       if (busy[0]) return; busy[1](true);
       var end = Date.now(), r = tillReport(t, end), counted = countTotal(count[0]), diff = counted - r.expected, out = Math.min(counted, Number(taken[0]) || 0), kept = counted - out;
+      if (counted <= 0) { busy[1](false); toast('Count the cash in the drawer first. The till is never closed with EGP 0.'); return; }
+      if (kept <= 0) { busy[1](false); toast('Leave change in the till. You can\u2019t take out everything.'); return; }
       var rep = Object.assign({}, r, { id: t.id, openedBy: t.openedBy, closedBy: Store.who || 'Owner', openedAt: t.openedAt, closedAt: end, counted: counted, diff: diff, note: note[0].trim().slice(0, 300), count: count[0], moves: t.moves || [], taken: out, kept: kept });
       var ym = dayKey(end).slice(0, 7), line = { id: t.id, openedAt: t.openedAt, closedAt: end, openedBy: t.openedBy, closedBy: rep.closedBy, opening: r.opening, expected: r.expected, counted: counted, diff: diff, sales: r.sales, cashSales: r.cashSales, instaSales: r.instaSales, note: rep.note, taken: out, kept: kept };
       var db = Store.db;
@@ -1642,7 +1645,8 @@
         !carry && found[0] ? h('div', { className: 'sheet-sec carry-note' }, h('span', { className: 'body' }, '\u2713 ' + egp(found[0].amount) + ' was in the till at the last close (' + dayText(found[0].closedAt) + ' ' + clock(found[0].closedAt) + '). It\u2019s filled in below.')) : null,
         carry ? h('div', { className: 'sheet-sec carry-note' }, h('span', { className: 'body' }, '\u2713 ' + egp(carry.amount) + ' was kept in the till at the last close. It\u2019s filled in below \u2014 change it only if the drawer is different.')) : null,
         h('div', { className: 'sheet-sec' }, h('span', { className: 'sticker sec-label' }, 'Opening cash'), h(CashCount, { value: count[0], onChange: function (c) { touched[1](true); count[1](c); }, label: 'OPENING CASH' })),
-        h('div', { className: 'sheet-foot' }, h(M.Button, { variant: 'primary', size: 'lg', block: true, amount: egp(counted), onClick: openTill }, 'Open till')));
+        h('div', { className: 'sheet-foot' }, h(M.Button, { variant: 'primary', size: 'lg', block: true, amount: egp(counted), disabled: counted <= 0, onClick: openTill }, 'Open till')),
+        counted <= 0 ? h('span', { className: 'meta', style: { color: 'var(--red-ink)', padding: '0 var(--space-5) var(--space-4)', display: 'block' } }, 'Count the change in the drawer. The till can\u2019t open with EGP 0.') : null);
     } else if (step[0] === 'count') {
       var diff = counted - r.expected, any = Object.keys(count[0]).some(function (k) { return Number(count[0][k]); });
       body = h(React.Fragment, null, head('Close the till', 'Count all the cash in the drawer.'),
@@ -1655,10 +1659,11 @@
           h('span', { className: 'sticker sec-label' }, 'Keep in the till for the next shift'),
           h('input', { className: 'field', inputMode: 'numeric', placeholder: 'Taking cash out now? Amount (EGP), or leave empty', value: taken[0], onChange: function (e) { taken[1](e.target.value.replace(/[^\d]/g, '').slice(0, 6)); }, 'aria-label': 'Cash taken out at closing' }),
           h('div', { className: 'ps-totals-row till-expected' }, h('span', { className: 'sticker' }, 'STAYS IN THE TILL'), h('span', { className: 'amount' }, egp(Math.max(0, counted - (Number(taken[0]) || 0))))),
+          counted - (Number(taken[0]) || 0) <= 0 ? h('span', { className: 'meta', style: { color: 'var(--red-ink)' } }, 'Leave change in the till \u2014 it can\u2019t be closed with EGP 0.') : null,
           h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'This amount is saved and filled in as the opening cash next time.')) : null,
         h('div', { className: 'sheet-foot' },
           h(M.Button, { variant: 'secondary', size: 'lg', onClick: function () { step[1]('open'); } }, 'Back'),
-          h(M.Button, { variant: 'primary', size: 'lg', amount: egp(counted), disabled: busy[0], onClick: closeTill }, 'Close till')));
+          h(M.Button, { variant: 'primary', size: 'lg', amount: egp(counted), disabled: busy[0] || counted <= 0 || counted - (Number(taken[0]) || 0) <= 0, onClick: closeTill }, 'Close till')));
     } else {
       body = h(React.Fragment, null, head('Till open', 'Since ' + clock(t.openedAt) + (isToday(t.openedAt) ? '' : ' ' + dayText(t.openedAt)) + ' \u00b7 opened by ' + t.openedBy),
         h('div', { className: 'sheet-sec' }, h(ReportRows, { r: r })),
