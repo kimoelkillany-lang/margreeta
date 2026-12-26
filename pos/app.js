@@ -1448,8 +1448,14 @@
       if (!Store.db || !S.custPrices || !(S.custPrices.list || []).length) return;
       Object.keys(S.orders || {}).forEach(function (id) {
         var o = S.orders[id]; if (!o || o.paid || o.status === 'void' || !o.phone) return;
-        var nl = repriceLines(o.lines, o.phone); if (!nl) return;
-        var n = clone(o); n.lines = nl; if (n.total != null) n.total = orderTotal(n); saveOrder(n);
+        var nl = repriceLines(o.lines, o.phone), lines = nl || o.lines || [];
+        // The special price is the customer's final price: it replaces a website promo code or discount on the order
+        // (e.g. LOYAL20 saved as a fixed 52 off 260 would otherwise make it 200 − 52 = 148).
+        var promo = lines.some(function (l) { return l.special != null && l.state !== 'void'; }) && (o.promoCode || (Number(o.discount) || 0) > 0 || Number(o.discountPct) > 0);
+        if (!nl && !promo) return;
+        var n = clone(o); n.lines = lines;
+        if (promo) { n.promoReplaced = o.promoCode || ('EGP ' + (Number(o.discount) || 0)); n.promoCode = ''; n.discount = 0; n.discountPct = 0; }
+        if (n.total != null) n.total = orderTotal(n); saveOrder(n);
       });
     }, [S.orders, S.custPrices]);
     // No #hash in the URL (e.g. opened from the home-screen icon): reopen the screen this device used last.
