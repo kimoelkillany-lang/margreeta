@@ -272,6 +272,8 @@
     Store.doughWaste = {};
     Store.doughLogDay = dayKey(); Store.doughLog = [];
     Store.unsub.push(db.doc('menu/dough-log-' + Store.doughLogDay).onSnapshot(function (s) { Store.doughLog = (s.exists && s.data().e) || []; emit(); }, function () {}));
+    Store.custPrices = null;
+    Store.unsub.push(db.doc('menu/customer-prices').onSnapshot(function (s) { Store.custPrices = s.exists ? s.data() : { list: [] }; emit(); }, function () {}));
     Store.till = null;
     Store.unsub.push(db.doc('menu/till-current').onSnapshot(function (s) { Store.till = s.exists ? s.data() : { open: false }; emit(); }, function () {}));
     Store.unsub.push(db.doc('menu/dough-waste').onSnapshot(function (s) { Store.doughWaste = s.exists ? s.data() : {}; emit(); }, function () {}));
@@ -292,6 +294,25 @@
       method: o.paid && o.payment ? o.payment.method || 'cash' : (o.payLater ? 'later' : ''), charity: !!o.charity, cashPart: o.paid ? paidBy(o, 'cash') : 0, instaPart: o.paid ? paidBy(o, 'instapay') : 0,
       gross: grossTotal(o), discount: (Number(o.discount) || 0) + loyaltyAmt(o), total: orderTotal(o), deliveryFee: feeIn(o), updatedAt: o.updatedAt || Date.now(),
       items: (o.lines || []).filter(function (l) { return l.state !== 'void'; }).map(function (l) { return { name: l.name, size: l.size || '', qty: l.qty, unit: l.unit }; }) };
+  }
+  /* Customer prices: a special price for a regular customer, by phone number (e.g. Margherita EGP 200).
+     Kept in Firestore (menu/customer-prices), never in this public code. Applied to the customer's unpaid orders
+     (POS and website) and to every new order with that number. Never raises a price: the lower of the two wins. */
+  function phoneKey(p) { var d = String(p || '').replace(/\D/g, ''); if (d.length === 12 && d.indexOf('20') === 0) d = '0' + d.slice(2); if (d.length === 10 && d.charAt(0) === '1') d = '0' + d; return d; }
+  function custRules(phone) { var k = phoneKey(phone); if (k.length < 11) return []; return ((Store.custPrices && Store.custPrices.list) || []).filter(function (r) { return phoneKey(r.phone) === k; }); }
+  function specialFor(phone, itemId) { var r = custRules(phone).filter(function (x) { return x.item === itemId; })[0]; return r ? Number(r.price) || null : null; }
+  function repriceLines(lines, phone) {
+    var changed = false;
+    var out = (lines || []).map(function (l) {
+      var sp = specialFor(phone, l.itemId), item = MENU.filter(function (m) { return m.id === l.itemId; })[0];
+      if (!sp || !item || !item.prices || l.state === 'void') return l;
+      var base = item.prices[SIZES.indexOf(l.size)]; if (base == null) return l;
+      var extras = (Number(l.unit) || 0) - (l.special != null ? Math.min(base, Number(l.special)) : base);
+      var want = extras + Math.min(base, sp);
+      if (l.unit === want && l.special === sp) return l;
+      changed = true; return Object.assign({}, l, { unit: want, special: sp });
+    });
+    return changed ? out : null;
   }
   function saveOrder(o) {
     o = settleDough(clone(o)); o.updatedAt = Date.now(); Store.loyaltyVer++;
@@ -845,6 +866,8 @@
     var draft = props.draft, setDraft = props.setDraft;
     var sheet = useState(null), sel = useState(null), pay = useState(null), err = useState(''), checked = useState(false);
     var railRef = useRef(null);
+    useEffect(function () { var nl = repriceLines(draft.lines, draft.phone); if (nl) setDraft(Object.assign({}, draft, { lines: nl })); });
+    var myRules = custRules(draft.phone);
     // Whole menu on one screen (no category tabs): one row per country, then drinks.
     var qtyOf = {}; draft.lines.forEach(function (l) { if (l.state !== 'void') qtyOf[l.itemId] = (qtyOf[l.itemId] || 0) + l.qty; });
     var svcPct = SERVICE_PCT[draft.channel] || 0, dFee = draft.channel === 'delivery' ? feeForCompound(draft.compound) : 0, total = orderTotal(Object.assign({}, draft, { servicePct: svcPct, deliveryFee: dFee, paid: false }));
@@ -959,6 +982,7 @@
             sel0.state !== 'void' && !ROLE.cashier ? h(M.Button, { variant: 'danger', icon: 'x', onClick: function () { changeSel(function (l) { l.state = 'void'; return l; }); sel[1](null); toast(sel0.name + ' voided'); } }, 'Void') : null) : null,
         h('div', { className: 'rail-foot' },
           h(M.OrderTotals, { subtotal: grossTotal(draft), discount: draft.discount || 0, discountLabel: discountLabel(draft), service: svcPct ? serviceAmt(Object.assign({}, draft, { servicePct: svcPct })) : null, serviceLabel: 'Cafe service ' + svcPct + '%', delivery: draft.channel === 'delivery' && draft.compound ? dFee : null, deliveryLabel: 'Delivery \u00b7 ' + (draft.compound || ''), total: total }),
+          myRules.length ? h('div', { className: 'meta cust-special' }, '\u2605 Special price for this customer: ' + myRules.map(function (r) { var m = MENU.filter(function (x) { return x.id === r.item; })[0]; return (m ? m.name : r.item) + ' EGP ' + r.price; }).join(' \u00b7 ')) : null,
           draft.channel === 'delivery' && !draft.compound ? h('div', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'Choose the compound to add the delivery fee (Grand Heights EGP 20, others EGP 30).') : null,
           svcPct ? h(CafeSplit, { base: baseTotal(draft), svcPct: svcPct }) : null,
           err[0] ? h('div', { className: 'meta', role: 'alert', style: { color: 'var(--red-ink)' } }, err[0]) : null,
@@ -1181,7 +1205,7 @@
           function sum(f) { return cafe.reduce(function (a, o) { return a + f(o); }, 0); }
           var n = cafe.length + (cafe.length === 1 ? ' cafe order' : ' cafe orders');
           return h(StatTiles, { tiles: [['Cafe \u00b7 no fees', egp(sum(baseTotal)), n], ['Cafe \u00b7 with 12%', egp(sum(orderTotal)), 'what customers paid'], ['Cafe \u00b7 your share 3%', egp(sum(shareTotal)), 'order + 3%']] });
-        })(), h(TillHistory)) :
+        })(), h(TillHistory), h(CustomerPrices)) :
         h(MonthReport, { ym: ym[0], list: scoped, exportCsv: exportCsv, openDay: openDay, focus: function (id) { filt[1]('all'); open[1](id); setTimeout(function () { var el = document.getElementById('o-' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); } }),
       h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, range[0] === 'today' ? 'Today\'s orders' : range[0] === 'day' ? 'Orders on ' + dayText(dayD.getTime()) : 'All ' + MONTHS[ym[0][1]] + ' orders'),
         h('div', { className: 'filters', role: 'radiogroup', 'aria-label': 'Filter orders' }, [['all', 'All'], ['active', 'Active'], ['unpaid', 'Unpaid'], ['done', 'Done']].map(function (f) {
@@ -1419,6 +1443,15 @@
   function viewsFor() { return VIEWS; }
   function App(props) {
     var S = useStore();
+    // Unpaid orders (POS or website) of a customer with a special price get it automatically.
+    useEffect(function () {
+      if (!Store.db || !S.custPrices || !(S.custPrices.list || []).length) return;
+      Object.keys(S.orders || {}).forEach(function (id) {
+        var o = S.orders[id]; if (!o || o.paid || o.status === 'void' || !o.phone) return;
+        var nl = repriceLines(o.lines, o.phone); if (!nl) return;
+        var n = clone(o); n.lines = nl; if (n.total != null) n.total = orderTotal(n); saveOrder(n);
+      });
+    }, [S.orders, S.custPrices]);
     // No #hash in the URL (e.g. opened from the home-screen icon): reopen the screen this device used last.
     var view = useState(function () { var v = (location.hash || '').slice(1) || lsGet('mg-pos-view', ''); return viewsFor().some(function (x) { return x[0] === v; }) ? v : 'counter'; });
     useEffect(function () { lsSet('mg-pos-view', view[0]); }, [view[0]]);
@@ -1691,6 +1724,37 @@
       h('div', { className: 'sheet ps-card till-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Till' }, body));
   }
   // Owner: this month's till closures (from menu/till-log-YYYY-MM).
+  function CustomerPrices() {
+    var S = useStore(), list = (S.custPrices && S.custPrices.list) || [];
+    var ph = useState(''), nm = useState(''), it = useState('margherita'), pr = useState(''), adding = useState(false);
+    var pizzas = MENU.filter(function (m) { return m.prices && !m.hidden; });
+    function save(next) { if (!Store.db) return; Store.db.doc('menu/customer-prices').set({ list: next, updatedAt: Date.now() }).catch(function () { toast('Couldn\u2019t save. Check the connection.'); }); }
+    function add() {
+      var k = phoneKey(ph[0]), price = Number(pr[0]) || 0;
+      if (k.length !== 11) { toast('Type the customer\u2019s 11-digit phone number.'); return; }
+      if (!price) { toast('Type the special price.'); return; }
+      var next = list.filter(function (r) { return !(phoneKey(r.phone) === k && r.item === it[0]); }).concat([{ phone: k, name: nm[0].trim().slice(0, 60), item: it[0], price: price, at: Date.now() }]);
+      save(next); ph[1](''); nm[1](''); pr[1](''); adding[1](false);
+      toast('Saved: ' + pizzas.filter(function (m) { return m.id === it[0]; })[0].name + ' EGP ' + price + ' for ' + k);
+    }
+    function itemName(id) { var m = MENU.filter(function (x) { return x.id === id; })[0]; return m ? m.name : id; }
+    return h('div', { className: 'ps-card cust-prices' },
+      h('div', { className: 'list-head' }, h('span', { className: 'title ps-up' }, 'Customer prices'), adding[0] ? null : h(M.Button, { size: 'sm', onClick: function () { adding[1](true); } }, '+ Add')),
+      h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'A special price for a regular customer. It\u2019s used on their unpaid orders and every new order with that phone number.'),
+      list.length ? list.map(function (r, i) {
+        return h('div', { key: r.phone + r.item, className: 'ps-totals-row body' },
+          h('span', null, (r.name ? r.name + ' \u00b7 ' : '') + r.phone + ' \u00b7 ' + itemName(r.item)),
+          h('span', { className: 'price' }, 'EGP ' + r.price, ' ', h('button', { className: 'link', 'aria-label': 'Remove special price', onClick: function () { save(list.filter(function (x, j) { return j !== i; })); } }, 'Remove')));
+      }) : h('span', { className: 'meta' }, 'No special prices yet.'),
+      adding[0] ? h('div', { className: 'cust-price-form' },
+        h('input', { className: 'field', id: 'cp-phone', inputMode: 'numeric', placeholder: 'Phone (11 digits)', value: ph[0], onChange: function (e) { ph[1](e.target.value.replace(/[^\d+ ]/g, '').slice(0, 16)); } }),
+        h('input', { className: 'field', id: 'cp-name', placeholder: 'Name (optional)', value: nm[0], onChange: function (e) { nm[1](e.target.value); } }),
+        h('select', { className: 'field', id: 'cp-item', value: it[0], onChange: function (e) { it[1](e.target.value); } }, pizzas.map(function (m) { return h('option', { key: m.id, value: m.id }, m.name); })),
+        h('input', { className: 'field', id: 'cp-price', inputMode: 'numeric', placeholder: 'Price EGP', value: pr[0], onChange: function (e) { pr[1](e.target.value.replace(/\D/g, '').slice(0, 5)); } }),
+        h(M.Button, { variant: 'primary', onClick: add }, 'Save'),
+        h('button', { className: 'link', onClick: function () { adding[1](false); } }, 'Cancel')) : null);
+  }
+
   function TillHistory() {
     var log = useState(null), now = new Date(), ym = dayKey().slice(0, 7);
     useEffect(function () {
