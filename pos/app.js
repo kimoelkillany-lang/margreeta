@@ -305,7 +305,7 @@
     var changed = false;
     var out = (lines || []).map(function (l) {
       var sp = specialFor(phone, l.itemId), item = MENU.filter(function (m) { return m.id === l.itemId; })[0];
-      if (!sp || !item || !item.prices || l.state === 'void') return l;
+      if (!sp || !item || !item.prices || l.state === 'void' || l.half) return l;
       var base = item.prices[SIZES.indexOf(l.size)]; if (base == null) return l;
       var extras = (Number(l.unit) || 0) - (l.special != null ? Math.min(base, Number(l.special)) : base);
       var want = extras + Math.min(base, sp);
@@ -501,12 +501,19 @@
     var qty = useState(editing ? editing.qty : 1);
     var note = useState(editing ? editing.note || '' : '');
     var extrasList = isDrink ? [] : item.toppings ? NUTELLA_TOPS : (item.extra ? [item.extra] : []).concat(MAKE_IT_YOURS);
-    var basePrice = isDrink ? item.price : item.prices[SIZES.indexOf(sz[0])];
+    // Half & half: two pizzas on one base. Price = (first pizza + second pizza) / 2 for the chosen size.
+    var canHalf = !isDrink && !item.toppings && !!item.prices;
+    var half = useState(editing && editing.half ? editing.half.itemId : null);
+    var halfOpts = canHalf ? MENU.filter(function (m) { return m.id !== item.id && m.prices && !m.hidden && !m.toppings && !(Store.soldOut || {})[m.id]; }) : [];
+    var halfItem = half[0] && BY_ID[half[0]] && BY_ID[half[0]].prices[SIZES.indexOf(sz[0])] != null ? BY_ID[half[0]] : null;
+    var ownPrice = isDrink ? item.price : item.prices[SIZES.indexOf(sz[0])];
+    var basePrice = halfItem ? Math.round((ownPrice + halfItem.prices[SIZES.indexOf(sz[0])]) / 2) : ownPrice;
     var chosen = extrasList.filter(function (e) { return ex[0].indexOf(e[0]) >= 0; });
     var unit = basePrice + chosen.reduce(function (a, e) { return a + e[1]; }, 0);
     function toggle(n) { ex[1](ex[0].indexOf(n) >= 0 ? ex[0].filter(function (x) { return x !== n; }) : ex[0].concat([n])); }
     function add() {
-      props.onAdd({ key: editing ? editing.key : uid(8), itemId: item.id, name: item.name, short: item.short || item.name, size: sz[0], extras: chosen, note: note[0].trim(), qty: qty[0], unit: unit, state: editing ? editing.state : 'new' });
+      var hn = halfItem ? { name: '\u00bd ' + item.name + ' + \u00bd ' + halfItem.name, short: '\u00bd ' + (item.short || item.name) + ' + \u00bd ' + (halfItem.short || halfItem.name) } : null;
+      props.onAdd(Object.assign({ key: editing ? editing.key : uid(8), itemId: item.id, name: hn ? hn.name : item.name, short: hn ? hn.short : item.short || item.name, size: sz[0], extras: chosen, note: note[0].trim(), qty: qty[0], unit: unit, state: editing ? editing.state : 'new' }, halfItem ? { half: { itemId: halfItem.id, name: halfItem.name } } : {}));
     }
     useEffect(function () { var f = function (e) { if (e.key === 'Escape') props.onClose(); }; window.addEventListener('keydown', f); return function () { window.removeEventListener('keydown', f); }; }, []);
     var sizes = isDrink ? item.variants.map(function (v) { return { id: v, label: v, price: item.price }; }) : SIZES.map(function (s, i) { return { id: s, label: sizeName(s), price: item.prices[i] }; }).filter(function (s) { return s.price != null; });
@@ -522,6 +529,17 @@
         h('div', { className: 'sheet-sec' },
           h('div', { className: 'sticker sec-label' }, isDrink ? 'Flavour' : 'Size'),
           h('div', { className: 'size-wrap' }, h(M.SizePicker, { sizes: sizes, value: sz[0], onChange: sz[1], label: isDrink ? 'Flavour' : 'Size' }))),
+        canHalf ? h('div', { className: 'sheet-sec half-sec' },
+          h('div', { className: 'sticker sec-label' }, 'Half & half'),
+          h('div', { className: 'meta', style: { color: 'var(--ink-muted)', marginBottom: '6px' } }, halfItem ? '\u00bd ' + item.name + ' + \u00bd ' + halfItem.name + ' = (' + ownPrice + ' + ' + halfItem.prices[SIZES.indexOf(sz[0])] + ') \u00f7 2 = ' + egp(basePrice) : 'Pick a second pizza for the other half. Price = the two pizzas \u00f7 2.'),
+          h('div', { className: 'chips' },
+            h('button', { type: 'button', className: 'chip ps-press' + (!halfItem ? ' on' : ''), 'aria-pressed': !halfItem, onClick: function () { half[1](null); } }, !halfItem ? h(M.Icon, { name: 'check' }) : null, h('span', null, 'Whole pizza')),
+            halfOpts.map(function (m) {
+              var p = m.prices[SIZES.indexOf(sz[0])]; if (p == null) return null;
+              var on = halfItem && halfItem.id === m.id;
+              return h('button', { key: m.id, type: 'button', className: 'chip ps-press' + (on ? ' on' : ''), 'aria-pressed': !!on, 'aria-label': 'Half ' + m.name, onClick: function () { half[1](on ? null : m.id); } },
+                on ? h(M.Icon, { name: 'check' }) : null, h('span', null, '\u00bd ' + m.name), h('span', { className: 'chip-p' }, Math.round((ownPrice + p) / 2)));
+            }))) : null,
         extrasList.length ? h('div', { className: 'sheet-sec' },
           h('div', { className: 'sticker sec-label' }, item.toppings ? 'Top it with' : 'Make it yours'),
           item.extra ? h('div', { className: 'note', style: { color: 'var(--brand-red)', marginBottom: '6px' } }, 'psst… add ' + item.extra[0].toLowerCase() + ' +' + item.extra[1]) : null,
