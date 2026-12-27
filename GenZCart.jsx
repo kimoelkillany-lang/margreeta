@@ -215,7 +215,9 @@ function GenZCart(){
       const isDelivery = fulfillment === 'delivery';
       const lines = items.map((i, n) => {
         const m = POS_ITEMS[i.slot] || [i.slot || 'item', i.name];
-        return { key: ref + '-' + n, itemId: m[0], name: m[1], short: m[2] || m[1], size: (i.size && POS_SIZES[i.size.key]) || 'Regular',
+        const hm = i.half ? (POS_ITEMS[i.half.slot] || [i.half.slot, i.half.name]) : null; // half & half: ½ first + ½ second
+        const nm = hm ? '\u00bd ' + m[1] + ' + \u00bd ' + hm[1] : m[1], sh = hm ? '\u00bd ' + (m[2] || m[1]) + ' + \u00bd ' + (hm[2] || hm[1]) : (m[2] || m[1]);
+        return { key: ref + '-' + n, itemId: m[0], name: nm, short: sh, ...(hm ? { half: { itemId: hm[0], name: hm[1] } } : {}), size: (i.size && POS_SIZES[i.size.key]) || 'Regular',
           extras: (i.extras || []).map(e => ({ name: e.name, price: e.price })), note: '', qty: i.qty, unit: i.price, state: 'sent', firedAt: now };
       });
       if (form.notes.trim() && lines.length) lines[0].note = 'Order note: ' + form.notes.trim().slice(0, 280);

@@ -57,6 +57,9 @@ window.GenZT = {
       sizeLabel: 'Size',
       chooseSizePrompt: 'Choose a size to continue',
       extrasLabel: 'Extras',
+      halfLabel: 'Half & half',
+      wholePizza: 'Whole pizza',
+      halfHint: 'Two pizzas on one: the price is the two pizzas ÷ 2.',
       addToOrder: 'Add to order',
       added: 'Added',
       priceUnit: 'EGP'
@@ -166,6 +169,9 @@ window.GenZT = {
       sizeLabel: 'الحجم',
       chooseSizePrompt: 'اختر الحجم للمتابعة',
       extrasLabel: 'إضافات',
+      halfLabel: 'نص ونص',
+      wholePizza: 'بيتزا كاملة',
+      halfHint: 'بيتزتين في واحدة: السعر = مجموع البيتزتين ÷ 2.',
       addToOrder: 'أضفها إلى الطلب',
       added: 'أُضيفت',
       priceUnit: 'جنيه'
