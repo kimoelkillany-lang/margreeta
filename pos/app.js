@@ -127,6 +127,8 @@
   }
   // Customer details rules (Counter): full name = at least two names; phone = exactly 11 digits (e.g. 01012345678).
   function nameOk(n) { return String(n || '').trim().split(/\s+/).filter(function (w) { return w.length >= 2; }).length >= 2; }
+  // Numbers typed on an Arabic keyboard (٠١٢٣ or ۰۱۲۳) become 0123; anything else is dropped.
+  function digitsOnly(v) { return String(v == null ? '' : v).replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); }).replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); }).replace(/\D/g, ''); }
   function cleanPhone(v) { return String(v || '').replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); }).replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); }).replace(/\D/g, '').slice(0, 11); }
   function phoneOk(p) { return /^[0-9]{11}$/.test(String(p || '')); }
   /* ---- Loyalty: every 7 paid pizzas (any size) earn 1 free pizza on a later order. Customers are matched by phone.
@@ -1593,7 +1595,7 @@
   }
   function CashCount(props) {
     var c = props.value || {};
-    function set(k, v) { var n = Object.assign({}, c); n[k] = String(v).replace(/[^\d]/g, '').slice(0, 4); props.onChange(n); }
+    function set(k, v) { var n = Object.assign({}, c); n[k] = digitsOnly(v).slice(0, k === 'other' ? 5 : 4); props.onChange(n); }
     return h('div', { className: 'cash-count' },
       h('div', { className: 'drawer' },
         NOTES.map(function (n) {
@@ -1638,8 +1640,18 @@
     var S = useStore(), t = S.till && S.till.open ? S.till : null;
     // Cash kept in the till at the last close is filled in as the next opening cash (it stays in the drawer).
     var carry = !t ? keptCash(S.till) : null; if (carry && !carry.amount) carry = null;
-    var step = useState(t ? 'open' : 'start'), count = useState(function () { return carry ? Object.assign({}, carry.count || { other: String(carry.amount) }) : {}; }), touched = useState(false), found = useState(null), taken = useState(''), note = useState(''), move = useState(null), amt = useState(''), why = useState(''), done = useState(null), busy = useState(false);
+    // What's typed is kept on this device until the till is opened or closed, so closing this screen, a reload or a
+    // screen lock never loses a count. It's tied to this shift (or to "till closed"), and kept for 18 hours.
+    var draftKey = t ? t.id : 'closed', draft0 = lsGet('mg-pos-till-draft', null);
+    if (!draft0 || draft0.key !== draftKey || Date.now() - (draft0.at || 0) > 18 * 3600e3) draft0 = null;
+    var step = useState(draft0 && draft0.step === 'count' && t ? 'count' : t ? 'open' : 'start'), count = useState(function () { return draft0 && draft0.count && Object.keys(draft0.count).length ? Object.assign({}, draft0.count) : carry ? Object.assign({}, carry.count || { other: String(carry.amount) }) : {}; }), touched = useState(!!draft0), found = useState(null), taken = useState(draft0 && draft0.taken || ''), note = useState(draft0 && draft0.note || ''), move = useState(null), amt = useState(''), why = useState(''), done = useState(null), busy = useState(false);
     function close() { props.onClose(); }
+    useEffect(function () {
+      if (done[0]) return;
+      var keep = (t ? step[0] === 'count' : touched[0]) && (Object.keys(count[0]).some(function (k) { return count[0][k]; }) || taken[0] || note[0]);
+      if (keep) lsSet('mg-pos-till-draft', { key: draftKey, step: step[0], count: count[0], taken: taken[0], note: note[0], at: Date.now() });
+    }, [count[0], taken[0], note[0], step[0]]);
+    function clearDraft() { try { localStorage.removeItem('mg-pos-till-draft'); } catch (e) {} }
     useEffect(function () {
       if (t || touched[0] || !Store.db) return;
       if (carry && !carry.count && carry.id) {
@@ -1658,7 +1670,7 @@
       var opening = countTotal(count[0]), now = Date.now();
       if (opening <= 0) { toast('Count the change in the drawer first. The till always has cash inside.'); return; }
       tillSave({ open: true, id: 'T' + dayKey(now).replace(/-/g, '') + '-' + uid(4), openedAt: now, openedBy: Store.who || 'Owner', opening: opening, openCount: count[0], moves: [] });
-      toast('Till opened with ' + egp(opening)); close();
+      clearDraft(); toast('Till opened with ' + egp(opening)); close();
     }
     function addMove() {
       var a = Number(amt[0]) || 0; if (!a) return;
@@ -1685,6 +1697,7 @@
       var db = Store.db;
       var p = db ? Promise.all([db.doc('menu/till-' + t.id).set(rep), db.doc('menu/till-log-' + ym).set({ e: firebase.firestore.FieldValue.arrayUnion(line) }, { merge: true }), db.doc('menu/till-current').set({ open: false, last: line, carry: { amount: kept, count: out ? null : count[0] } })])
         : Promise.resolve(lsSet('mg-pos-till', { open: false, last: line, carry: { amount: kept, count: out ? null : count[0] } }));
+      clearDraft();
       Store.till = { open: false, last: line, carry: { amount: kept, count: out ? null : count[0] } }; emit();
       tgSend('\ud83d\udcb5 Till closed by ' + rep.closedBy + ' (' + clock(t.openedAt) + '\u2013' + clock(end) + ')\nExpected EGP ' + r.expected + ' \u00b7 Counted EGP ' + counted + ' \u00b7 ' + diffText(diff).replace('EGP ', 'EGP ') +
         '\nCash EGP ' + r.cashSales + ' \u00b7 InstaPay EGP ' + r.instaSales + ' \u00b7 Total sales EGP ' + r.sales + (r.cashOut ? '\nCash out EGP ' + r.cashOut : '') + (r.deliveries ? '\nDelivery fees EGP ' + r.driverFees + ' (' + r.deliveries + ') \u00b7 driver paid EGP ' + r.driverPaid : '') + (out ? '\nTaken out EGP ' + out : '') + '\nKept in the till for next shift EGP ' + kept + (rep.note ? '\nNote: ' + rep.note : ''));
@@ -1727,7 +1740,7 @@
           any && diff !== 0 ? h('input', { className: 'field', placeholder: 'Why is it different? (optional)', value: note[0], onChange: function (e) { note[1](e.target.value); }, 'aria-label': 'Reason for difference' }) : null),
         any ? h('div', { className: 'sheet-sec' },
           h('span', { className: 'sticker sec-label' }, 'Keep in the till for the next shift'),
-          h('input', { className: 'field', inputMode: 'numeric', placeholder: 'Taking cash out now? Amount (EGP), or leave empty', value: taken[0], onChange: function (e) { taken[1](e.target.value.replace(/[^\d]/g, '').slice(0, 6)); }, 'aria-label': 'Cash taken out at closing' }),
+          h('input', { className: 'field', inputMode: 'numeric', placeholder: 'Taking cash out now? Amount (EGP), or leave empty', value: taken[0], onChange: function (e) { taken[1](digitsOnly(e.target.value).slice(0, 6)); }, 'aria-label': 'Cash taken out at closing' }),
           h('div', { className: 'ps-totals-row till-expected' }, h('span', { className: 'sticker' }, 'STAYS IN THE TILL'), h('span', { className: 'amount' }, egp(Math.max(0, counted - (Number(taken[0]) || 0))))),
           counted - (Number(taken[0]) || 0) <= 0 ? h('span', { className: 'meta', style: { color: 'var(--red-ink)' } }, 'Leave change in the till \u2014 it can\u2019t be closed with EGP 0.') : null,
           h('span', { className: 'meta', style: { color: 'var(--ink-muted)' } }, 'This amount is saved and filled in as the opening cash next time.')) : null,
@@ -1747,7 +1760,7 @@
           t.moves.map(function (m, i) { return h('div', { key: i, className: 'ps-totals-row body' }, h('span', null, clock(m.t) + ' \u00b7 ' + (m.type === 'in' ? 'In' : 'Out') + (m.why ? ' \u00b7 ' + m.why : '') + ' \u00b7 ' + m.by), h('span', { className: 'price', style: { color: m.type === 'out' ? 'var(--red-ink)' : 'var(--basil)' } }, (m.type === 'in' ? '+ ' : '\u2212 ') + egp(m.amount))); })) : null,
         move[0] ? h('div', { className: 'sheet-sec' },
           h('span', { className: 'sticker sec-label' }, move[0] === 'in' ? 'Cash in (added to the drawer)' : 'Cash out (taken from the drawer)'),
-          h('input', { className: 'field', inputMode: 'numeric', placeholder: 'Amount (EGP)', value: amt[0], onChange: function (e) { amt[1](e.target.value.replace(/[^\d]/g, '').slice(0, 6)); }, 'aria-label': 'Amount', autoFocus: true }),
+          h('input', { className: 'field', inputMode: 'numeric', placeholder: 'Amount (EGP)', value: amt[0], onChange: function (e) { amt[1](digitsOnly(e.target.value).slice(0, 6)); }, 'aria-label': 'Amount', autoFocus: true }),
           h('input', { className: 'field', placeholder: move[0] === 'in' ? 'Reason, e.g. change from the bank' : 'Reason, e.g. bought ice, paid the driver', value: why[0], onChange: function (e) { why[1](e.target.value); }, 'aria-label': 'Reason' }),
           h('div', { style: { display: 'flex', gap: 'var(--space-2)' } },
             h(M.Button, { variant: 'secondary', onClick: function () { move[1](null); } }, 'Cancel'),
@@ -1755,7 +1768,7 @@
         h('div', { className: 'sheet-foot' },
           h(M.Button, { variant: 'secondary', size: 'lg', onClick: function () { move[1]('in'); } }, 'Cash in'),
           h(M.Button, { variant: 'secondary', size: 'lg', onClick: function () { move[1]('out'); } }, 'Cash out'),
-          h(M.Button, { variant: 'primary', size: 'lg', onClick: function () { count[1]({}); step[1]('count'); } }, 'Close till')));
+          h(M.Button, { variant: 'primary', size: 'lg', onClick: function () { var d = lsGet('mg-pos-till-draft', null); count[1](d && d.key === draftKey && d.count ? Object.assign({}, d.count) : {}); step[1]('count'); } }, 'Close till')));
     }
     return h('div', { className: 'scrim', onClick: function (e) { if (e.target === e.currentTarget) close(); } },
       h('div', { className: 'sheet ps-card till-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Till' }, body));
@@ -1787,7 +1800,7 @@
         h('input', { className: 'field', id: 'cp-phone', inputMode: 'numeric', placeholder: 'Phone (11 digits)', value: ph[0], onChange: function (e) { ph[1](e.target.value.replace(/[^\d+ ]/g, '').slice(0, 16)); } }),
         h('input', { className: 'field', id: 'cp-name', placeholder: 'Name (optional)', value: nm[0], onChange: function (e) { nm[1](e.target.value); } }),
         h('select', { className: 'field', id: 'cp-item', value: it[0], onChange: function (e) { it[1](e.target.value); } }, pizzas.map(function (m) { return h('option', { key: m.id, value: m.id }, m.name); })),
-        h('input', { className: 'field', id: 'cp-price', inputMode: 'numeric', placeholder: 'Price EGP', value: pr[0], onChange: function (e) { pr[1](e.target.value.replace(/\D/g, '').slice(0, 5)); } }),
+        h('input', { className: 'field', id: 'cp-price', inputMode: 'numeric', placeholder: 'Price EGP', value: pr[0], onChange: function (e) { pr[1](digitsOnly(e.target.value).slice(0, 5)); } }),
         h(M.Button, { variant: 'primary', onClick: add }, 'Save'),
         h('button', { className: 'link', onClick: function () { adding[1](false); } }, 'Cancel')) : null);
   }
