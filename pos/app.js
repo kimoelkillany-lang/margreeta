@@ -1416,7 +1416,7 @@
     return keep.split(/[,\n]/).map(normName).filter(Boolean).some(function (k) { return k.split(' ').every(function (w) { return c.indexOf(w) >= 0; }); });
   }
   function SettleSheet(props) {
-    var S = useStore(), loaded = useState(null), keep = useState('Hisham Abbas'), method = useState('cash'), skip = useState({}), busy = useState(false), done = useState(null);
+    var S = useStore(), loaded = useState(null), keep = useState('Hisham Abbas'), only = useState(''), keepLast = useState(''), method = useState('cash'), skip = useState({}), busy = useState(false), done = useState(null);
     useEffect(function () {
       var local = Object.keys(Store.orders).map(function (k) { return Store.orders[k]; });
       if (!Store.db) { loaded[1](local.filter(function (o) { return !o.paid; })); return; }
@@ -1426,8 +1426,13 @@
         loaded[1](Object.keys(all).map(function (k) { return all[k]; }));
       }).catch(function () { toast('Couldn’t load all unpaid orders. Check the connection.'); props.onClose(); });
     }, []);
-    var rows = (loaded[0] || []).filter(function (o) { return o.status !== 'void' && !o.paid; }).sort(function (a, b) { return a.createdAt - b.createdAt; });
-    function ticked(o) { return skip[0][o.id] != null ? !skip[0][o.id] : !keepMatch(o.customer, keep[0]); }
+    // "Only this customer": a name or a phone number. Only their orders are listed; nobody else's are touched.
+    var onlyQ = only[0].trim(), onlyPhone = digitsOnly(onlyQ).length >= 7 ? phoneKey(digitsOnly(onlyQ)) : '';
+    function forOnly(o) { if (!onlyQ) return true; if (onlyPhone) { var k = phoneKey(o.phone); return !!k && (k === onlyPhone || k.indexOf(digitsOnly(onlyQ)) >= 0); } return keepMatch(o.customer, onlyQ); }
+    var rows = (loaded[0] || []).filter(function (o) { return o.status !== 'void' && !o.paid && forOnly(o); }).sort(function (a, b) { return a.createdAt - b.createdAt; });
+    // "Keep the newest N unpaid": the latest N orders in the list start unticked.
+    var nKeep = Math.min(rows.length, Number(digitsOnly(keepLast[0])) || 0), newest = {}; rows.slice(rows.length - nKeep).forEach(function (o) { newest[o.id] = true; });
+    function ticked(o) { return skip[0][o.id] != null ? !skip[0][o.id] : !newest[o.id] && (onlyQ ? true : !keepMatch(o.customer, keep[0])); }
     var chosen = rows.filter(ticked), sum = chosen.reduce(function (a, o) { return a + orderTotal(o); }, 0);
     function apply() {
       busy[1](true);
@@ -1449,8 +1454,12 @@
             h('div', { className: 'body', style: { color: 'var(--ink-muted)' } }, (rows.length - done[0]) + ' left unpaid.')) :
         h(React.Fragment, null,
           h('div', { className: 'sheet-sec' },
-            h('label', { className: 'sticker sec-label', htmlFor: 'settle-keep' }, 'Keep unpaid (customer names, separated by commas)'),
-            h('input', { id: 'settle-keep', className: 'field', value: keep[0], onChange: function (e) { keep[1](e.target.value); skip[1]({}); } }),
+            h('label', { className: 'sticker sec-label', htmlFor: 'settle-only' }, 'Only this customer (name or phone, optional)'),
+            h('input', { id: 'settle-only', className: 'field', value: only[0], placeholder: 'e.g. Hamza Azzam or 01556552227', onChange: function (e) { only[1](e.target.value); skip[1]({}); } }),
+            h('label', { className: 'sticker sec-label', htmlFor: 'settle-last' }, 'Keep the newest orders unpaid (how many)'),
+            h('input', { id: 'settle-last', className: 'field', inputMode: 'numeric', value: keepLast[0], placeholder: '0', onChange: function (e) { keepLast[1](digitsOnly(e.target.value).slice(0, 3)); skip[1]({}); } }),
+            onlyQ ? null : h('label', { className: 'sticker sec-label', htmlFor: 'settle-keep' }, 'Keep unpaid (customer names, separated by commas)'),
+            onlyQ ? null : h('input', { id: 'settle-keep', className: 'field', value: keep[0], onChange: function (e) { keep[1](e.target.value); skip[1]({}); } }),
             h('span', { className: 'sticker sec-label' }, 'Record as'),
             h('div', { className: 'ps-sizes', role: 'radiogroup', 'aria-label': 'Record as' }, [['cash', 'Cash'], ['instapay', 'InstaPay']].map(function (m) {
               return h('button', { key: m[0], role: 'radio', 'aria-checked': method[0] === m[0] ? 'true' : 'false', className: 'ps-size ps-press', onClick: function () { method[1](m[0]); } }, h('span', { className: 'price' }, m[1]));
