@@ -102,11 +102,18 @@ const DATA = {
     ] }
   ]}
 };
+// Half & half: any two pizzas (not Nutella) on one base. Price = (first pizza + second pizza) / 2.
+const HALF_DISHES = () => ['italy', 'america', 'egypt'].flatMap(c => DATA[c].dishes).filter(d => !d.sizes && !d.comingSoon && !d.outOfStock && typeof d.price === 'number');
+const halfPrice = (a, b) => Math.round((a.price + b.price) / 2);
 function GenZDishCard({ dish, country, isSoloDish }) {
   const { Postcard, Tag } = window.MargreetaDesignSystem_35c101;
   const { t, lang, dir } = window.useGenZLang();
   const [added, setAdded] = React.useState(false);
   const [selectedExtras, setSelectedExtras] = React.useState([]);
+  const canHalf = !dish.sizes && !dish.extrasOverride && typeof dish.price === 'number';
+  const halfOptions = canHalf ? HALF_DISHES().filter(d => d.slot !== dish.slot) : [];
+  const [halfSlot, setHalfSlot] = React.useState('');
+  const halfDish = halfOptions.find(d => d.slot === halfSlot) || null;
   const hasSizes = Array.isArray(dish.sizes) && dish.sizes.length > 0;
   const [selectedSizeKey, setSelectedSizeKey] = React.useState(null);
   const selectedSize = hasSizes ? dish.sizes.find(s => s.key === selectedSizeKey) : null;
@@ -116,7 +123,7 @@ function GenZDishCard({ dish, country, isSoloDish }) {
   const allExtras = React.useMemo(() => dish.extrasOverride || [...EXTRAS, ...(dish.extras || [])], [dish]);
   const chosenExtras = allExtras.filter(e => selectedExtras.includes(e.key));
   const extrasTotal = chosenExtras.reduce((s, e) => s + e.price, 0);
-  const basePrice = hasSizes ? (selectedSize ? selectedSize.price : null) : dish.price;
+  const basePrice = hasSizes ? (selectedSize ? selectedSize.price : null) : halfDish ? halfPrice(dish, halfDish) : dish.price;
   const totalPrice = basePrice == null ? null : basePrice + extrasTotal;
   const orderingClosed = window.isMargreetaOrderingClosed(); // manually, or outside working hours (site-status.js)
   const canAdd = (!hasSizes || !!selectedSize) && !dish.comingSoon && !dish.outOfStock && !orderingClosed;
@@ -127,10 +134,11 @@ function GenZDishCard({ dish, country, isSoloDish }) {
       : '';
   const handleAdd = () => {
     if (!canAdd) return;
-    const name = dish.name.en + (selectedSize ? ` (${selectedSize.en})` : '');
+    const name = halfDish ? `½ ${dish.name.en} + ½ ${halfDish.name.en}` : dish.name.en + (selectedSize ? ` (${selectedSize.en})` : '');
     window.GenZCartStore.add({
       ...dish,
       name,
+      half: halfDish ? { slot: halfDish.slot, name: halfDish.name.en, nameAr: halfDish.name.ar } : undefined,
       price: totalPrice,
       size: selectedSize ? { key: selectedSize.key, name: selectedSize.en, nameAr: selectedSize.ar } : undefined,
       extras: chosenExtras.map(e => ({ key: e.key, name: e.en, nameAr: e.ar, price: e.price }))
@@ -204,6 +212,17 @@ function GenZDishCard({ dish, country, isSoloDish }) {
             {!selectedSize && !dish.comingSoon && !dish.outOfStock && (
               <div style={{ fontFamily: 'var(--font-body)', fontSize: 12, color: 'var(--brand-red)', marginTop: 6 }}>{t('dish.chooseSizePrompt')}</div>
             )}
+          </div>
+        )}
+        {canHalf && halfOptions.length > 0 && (
+          <div style={{ marginTop: 14 }}>
+            <label htmlFor={'half-' + dish.slot} style={{ display: 'block', fontFamily: 'var(--font-body)', fontWeight: 700, fontSize: 12, color: 'var(--text-muted-on-light)', marginBottom: 6 }}>{t('dish.halfLabel')}</label>
+            <select id={'half-' + dish.slot} value={halfSlot} onChange={e => setHalfSlot(e.target.value)} className="gz-half-select"
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: halfDish ? '2px solid var(--gold-foil)' : '1px solid var(--border-hairline-soft)', background: halfDish ? 'var(--gold-highlight)' : '#fff', fontFamily: 'var(--font-body)', fontSize: 13.5, fontWeight: 700, color: 'var(--ink-black)', cursor: 'pointer' }}>
+              <option value="">{t('dish.wholePizza')} · {dish.price} {t('dish.priceUnit')}</option>
+              {halfOptions.map(d => <option key={d.slot} value={d.slot}>+ ½ {d.name[lang] || d.name.en} · {halfPrice(dish, d)} {t('dish.priceUnit')}</option>)}
+            </select>
+            {halfDish && <div style={{ fontFamily: 'var(--font-body)', fontSize: 12, color: 'var(--text-muted-on-light)', marginTop: 6 }}>½ {dish.name[lang] || dish.name.en} + ½ {halfDish.name[lang] || halfDish.name.en}: ({dish.price} + {halfDish.price}) ÷ 2 = {halfPrice(dish, halfDish)} {t('dish.priceUnit')} · {t('dish.halfHint')}</div>}
           </div>
         )}
         <ExtrasDropdown extrasList={allExtras} selectedExtras={selectedExtras} onToggle={toggleExtra} lang={lang} t={t} />
