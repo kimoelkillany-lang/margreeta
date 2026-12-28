@@ -260,12 +260,21 @@
     }, storeError));
     // Make sure this month's and last month's orders have their sales copy (orders saved before the Sales view existed).
     db.collection('sales').where('createdAt', '>=', Store.since).get().then(function (have) {
-      var got = {}; have.docs.forEach(function (d) { got[d.id] = d.data().updatedAt || 0; });
+      var got = {}, ver = {}; have.docs.forEach(function (d) { got[d.id] = d.data().updatedAt || 0; ver[d.id] = d.data().v || 1; });
       return db.collection('orders').where('createdAt', '>=', Store.since).get().then(function (snap) {
-        var todo = snap.docs.map(function (d) { return fromDb(d.data()); }).filter(function (o) { return got[o.id] == null || (o.updatedAt || 0) > got[o.id]; });
+        var todo = snap.docs.map(function (d) { return fromDb(d.data()); }).filter(function (o) { return got[o.id] == null || (o.updatedAt || 0) > got[o.id] || ((Number(o.servicePct) || 0) > 0 && ver[o.id] < SALE_V); });
         for (var i = 0; i < todo.length; i += 400) { var b = db.batch(); todo.slice(i, i + 400).forEach(function (o) { b.set(db.doc('sales/' + o.id), toSale(o)); }); b.commit().catch(function () {}); }
       });
-    }).catch(function () {});
+    }).catch(function () {
+      // The truck login can't read the sales copies: once per device, rewrite its cafe orders' copies with the current rule.
+      if (lsGet('mg-pos-sales-v', 1) >= SALE_V) return;
+      db.collection('orders').where('createdAt', '>=', Store.since).get().then(function (snap) {
+        var todo = snap.docs.map(function (d) { return fromDb(d.data()); }).filter(function (o) { return (Number(o.servicePct) || 0) > 0; });
+        var jobs = [];
+        for (var i = 0; i < todo.length; i += 400) { var b = db.batch(); todo.slice(i, i + 400).forEach(function (o) { b.set(db.doc('sales/' + o.id), toSale(o)); }); jobs.push(b.commit()); }
+        return Promise.all(jobs).then(function () { lsSet('mg-pos-sales-v', SALE_V); });
+      }).catch(function () {});
+    });
     Store.unsub.push(db.doc('menu/state').onSnapshot(function (s) { Store.soldOut = (s.exists && s.data().soldOut) || {}; emit(); }, function () {}));
     restoreOnce(db, 'nutella-star', '2026-12-17');
     restoreOnce(db, 'margherita', '2026-12-23');
@@ -291,10 +300,14 @@
     }).catch(function () { Store.loaded[key] = false; toast('Couldn\'t load ' + MONTHS[ym[1]] + '. Check the connection.'); });
   }
   // Copy of an order for the partner's Sales view: amounts and items only, no customer name, phone, address or notes.
+  // The partner's copy. A cafe order counts only as the pizza price (after discounts): no 12% cafe service fee and
+  // no 3%. The 12% and 3% are shown only on the truck and owner screens. v: 3 = copies made with this rule.
+  var SALE_V = 3;
   function toSale(o) {
-    return { id: o.id, createdAt: o.createdAt, paidAt: o.paidAt || null, paid: !!o.paid, status: o.status, channel: o.channel,
+    var cafe = (Number(o.servicePct) || 0) > 0;
+    return { v: SALE_V, cafe: cafe, id: o.id, createdAt: o.createdAt, paidAt: o.paidAt || null, paid: !!o.paid, status: o.status, channel: o.channel,
       method: o.paid && o.payment ? o.payment.method || 'cash' : (o.payLater ? 'later' : ''), charity: !!o.charity, cashPart: o.paid ? paidBy(o, 'cash') : 0, instaPart: o.paid ? paidBy(o, 'instapay') : 0,
-      gross: grossTotal(o), discount: (Number(o.discount) || 0) + loyaltyAmt(o), total: orderTotal(o), deliveryFee: feeIn(o), updatedAt: o.updatedAt || Date.now(),
+      gross: grossTotal(o), discount: (Number(o.discount) || 0) + loyaltyAmt(o), total: cafe ? baseTotal(o) : orderTotal(o), deliveryFee: feeIn(o), updatedAt: o.updatedAt || Date.now(),
       items: (o.lines || []).filter(function (l) { return l.state !== 'void'; }).map(function (l) { return { name: l.name, size: l.size || '', qty: l.qty, unit: l.unit }; }) };
   }
   /* Customer prices: a special price for a regular customer, by phone number (e.g. Margherita EGP 200).
