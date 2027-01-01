@@ -259,24 +259,21 @@ function GenZCart(){
       return Promise.all([sendOrderToPos(order), alertPhones(order)]);
     } catch (e) { return Promise.resolve(); }
   };
-  const confirmOrder = () => {
-    logOrderToServer(orderRef);
-    const sent = sendToPos(orderRef);
-    setWhatsappUrl(orderUrl);
-    setStep('confirmed');
-    Store.clear();
-    return sent;
-  };
-  // On a phone, opening WhatsApp puts this page to sleep at once. So first send the order to the kitchen and the
-  // Telegram alert, wait for them (at most 1.5 s), then open WhatsApp. On a computer the link opens a new tab as before.
-  const placing = React.useRef(false);
+  const sendOrder = () => { logOrderToServer(orderRef); return sendToPos(orderRef); };
+  const showConfirmed = () => { setWhatsappUrl(orderUrl); setStep('confirmed'); Store.clear(); };
+  const confirmOrder = () => { const sent = sendOrder(); showConfirmed(); return sent; };
+  // On a phone, opening WhatsApp pauses this page at once, and anything still sending waits until the customer
+  // comes back (the alert then arrives late). So first send the order to the kitchen and the Telegram alert and wait
+  // until Telegram has them (the button says "Sending your order…", at most 6 s), then open WhatsApp.
+  // On a computer the link opens a new tab as before.
+  const [sending, setSending] = React.useState(false);
   const placeOrder = (e) => {
     const phone = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (!phone) { confirmOrder(); return; }
     e.preventDefault();
-    if (placing.current) return; placing.current = true;
+    if (sending) return; setSending(true);
     const url = orderUrl;
-    Promise.race([confirmOrder(), new Promise(r => setTimeout(r, 1500))]).then(() => { placing.current = false; window.location.href = url; });
+    Promise.race([sendOrder(), new Promise(r => setTimeout(r, 6000))]).then(() => { setSending(false); showConfirmed(); setTimeout(() => { window.location.href = url; }, 150); });
   };
   React.useEffect(() => { if (step === 'payment') tgWarm(); }, [step]);
   const resetAndClose = () => { setOpen(false); setStep('cart'); setOrderRef(null); setWhatsappUrl(null); setPaymentMethod('cash'); setForm({ firstName: '', lastName: '', phone: '', address: '', compound: '', pickupLocation: PICKUP_LOCATION, pickupTime: '', notes: '' }); };
@@ -409,7 +406,7 @@ function GenZCart(){
                 </div>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button onClick={() => setStep('details')} style={{ flex: 1, padding: '12px', borderRadius: 10, border: '1px solid var(--border-hairline-soft)', background: '#fff', color: 'var(--ink-black)', fontFamily: 'var(--font-body)', fontWeight: 700, cursor: 'pointer' }}>{t('cart.back')}</button>
-                  <a href={orderUrl} target="_blank" rel="noopener noreferrer" onClick={placeOrder} style={{ flex: 2, padding: '12px', borderRadius: 10, border: 'none', background: 'var(--gold-foil)', color: 'var(--ink-bordeaux-900)', fontFamily: 'var(--font-body)', fontWeight: 700, cursor: 'pointer', textAlign: 'center', textDecoration: 'none', display: 'inline-block' }}>{t('cart.placeOrder')}</a>
+                  <a href={orderUrl} target="_blank" rel="noopener noreferrer" onClick={placeOrder} aria-busy={sending} style={{ flex: 2, padding: '12px', borderRadius: 10, border: 'none', opacity: sending ? 0.75 : 1, background: 'var(--gold-foil)', color: 'var(--ink-bordeaux-900)', fontFamily: 'var(--font-body)', fontWeight: 700, cursor: 'pointer', textAlign: 'center', textDecoration: 'none', display: 'inline-block' }}>{sending ? t('cart.sendingOrder') : t('cart.placeOrder')}</a>
                 </div>
               </div>
             )}
