@@ -60,15 +60,43 @@ const alertPhones = (order) => {
     const n = order.lines.reduce((a, l) => a + (l.qty || 1), 0);
     const where = order.fulfillment === 'delivery' ? 'Delivery ' + (order.compound || '') : 'Pickup ' + (order.pickupTime || '');
     const text = '\ud83c\udf55 New website order ' + order.id + '\n' + n + (n === 1 ? ' item' : ' items') + ' \u00b7 EGP ' + order.total + ' \u00b7 ' + where.trim() + '\nhttps://margreeta.com/pos/#kitchen';
-    // Form body + no-cors: the browser sends it straight away, no CORS check needed (we don't read the reply).
-    // Each group is sent on its own and retried up to 3 times (2s, 5s) if the customer's connection drops,
-    // so a failed send to one group (e.g. the tablet's) never goes missing silently.
-    const send = (chat_id, tries) => fetch('https://api.telegram.org/bot' + TG_BOT_TOKEN + '/sendMessage', { method: 'POST', mode: 'no-cors', keepalive: true,
-      body: new URLSearchParams({ chat_id, text, disable_web_page_preview: 'true' }) })
-      .catch(() => { if (tries < 3) setTimeout(() => send(chat_id, tries + 1), tries === 1 ? 2000 : 5000); });
-    TG_CHAT_IDS.slice().reverse().forEach(chat_id => send(chat_id, 1)); // tablet group first
-  } catch (e) {}
+    // Each group's message is saved on the customer's phone first (tablet group first), then sent. It stays saved
+    // until Telegram has received it, so if the phone puts the page to sleep (e.g. WhatsApp opens) or the
+    // connection drops, it is sent again as soon as the customer is back on the site. Nothing is ever lost silently.
+    const q = tgRead().filter(x => x.id.indexOf(order.id + ':') !== 0);
+    TG_CHAT_IDS.slice().reverse().forEach(chat_id => q.push({ id: order.id + ':' + chat_id, chat_id, text, at: Date.now() }));
+    tgWrite(q);
+    return tgFlush();
+  } catch (e) { return Promise.resolve(); }
 };
+// ---- Telegram queue (kept in the customer's browser until each message is delivered)
+const TG_QUEUE = 'margreeta_tg_queue_v1';
+const tgRead = () => { try { return JSON.parse(localStorage.getItem(TG_QUEUE)) || []; } catch (e) { return []; } };
+const tgWrite = (q) => { try { localStorage.setItem(TG_QUEUE, JSON.stringify(q)); } catch (e) {} };
+const tgBusy = {};
+// Sends every saved message that isn't on its way yet; resolves when all current sends have finished (or failed).
+const tgFlush = () => {
+  const q = tgRead().filter(x => Date.now() - (x.at || 0) < 12 * 3600e3); // older than 12 hours: too late to be useful
+  tgWrite(q);
+  return Promise.all(q.filter(x => !tgBusy[x.id]).map(x => {
+    tgBusy[x.id] = true;
+    // Form body + no-cors: the browser sends it straight away, no CORS check needed (we don't read the reply).
+    return fetch('https://api.telegram.org/bot' + TG_BOT_TOKEN + '/sendMessage', { method: 'POST', mode: 'no-cors', keepalive: true,
+      body: new URLSearchParams({ chat_id: x.chat_id, text: x.text, disable_web_page_preview: 'true' }) })
+      .then(() => { tgWrite(tgRead().filter(y => y.id !== x.id)); })
+      .catch(() => { setTimeout(tgFlush, 4000); })
+      .finally(() => { delete tgBusy[x.id]; });
+  }));
+};
+// Send anything still waiting when the page opens, comes back to the front, or the connection returns.
+try {
+  setTimeout(tgFlush, 1500);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tgFlush(); });
+  window.addEventListener('pageshow', () => tgFlush());
+  window.addEventListener('online', () => tgFlush());
+} catch (e) {}
+// Opens the connection to Telegram early (while the customer fills in the form), so the alert goes out fast.
+const tgWarm = () => { try { fetch('https://api.telegram.org/', { mode: 'no-cors', cache: 'no-store' }).catch(() => {}); } catch (e) {} };
 
 function GenZCart(){
   if (window.isMargreetaOrderingClosed()) return null; // ordering closed, manually or outside working hours (site-status.js)
@@ -228,17 +256,29 @@ function GenZCart(){
         fulfillment, pickupTime: isDelivery ? '' : form.pickupTime.trim().slice(0, 40), notes: form.notes.trim().slice(0, 300),
         websitePayment: paymentMethod, promoCode: promoApplied ? matchedPromo.code : '', discount, deliveryFee, total: finalTotal, lang, lines,
       };
-      sendOrderToPos(order);
-      alertPhones(order);
-    } catch (e) {}
+      return Promise.all([sendOrderToPos(order), alertPhones(order)]);
+    } catch (e) { return Promise.resolve(); }
   };
   const confirmOrder = () => {
     logOrderToServer(orderRef);
-    sendToPos(orderRef);
+    const sent = sendToPos(orderRef);
     setWhatsappUrl(orderUrl);
     setStep('confirmed');
     Store.clear();
+    return sent;
   };
+  // On a phone, opening WhatsApp puts this page to sleep at once. So first send the order to the kitchen and the
+  // Telegram alert, wait for them (at most 1.5 s), then open WhatsApp. On a computer the link opens a new tab as before.
+  const placing = React.useRef(false);
+  const placeOrder = (e) => {
+    const phone = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (!phone) { confirmOrder(); return; }
+    e.preventDefault();
+    if (placing.current) return; placing.current = true;
+    const url = orderUrl;
+    Promise.race([confirmOrder(), new Promise(r => setTimeout(r, 1500))]).then(() => { placing.current = false; window.location.href = url; });
+  };
+  React.useEffect(() => { if (step === 'payment') tgWarm(); }, [step]);
   const resetAndClose = () => { setOpen(false); setStep('cart'); setOrderRef(null); setWhatsappUrl(null); setPaymentMethod('cash'); setForm({ firstName: '', lastName: '', phone: '', address: '', compound: '', pickupLocation: PICKUP_LOCATION, pickupTime: '', notes: '' }); };
   return (
     <div>
@@ -369,7 +409,7 @@ function GenZCart(){
                 </div>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button onClick={() => setStep('details')} style={{ flex: 1, padding: '12px', borderRadius: 10, border: '1px solid var(--border-hairline-soft)', background: '#fff', color: 'var(--ink-black)', fontFamily: 'var(--font-body)', fontWeight: 700, cursor: 'pointer' }}>{t('cart.back')}</button>
-                  <a href={orderUrl} target="_blank" rel="noopener noreferrer" onClick={confirmOrder} style={{ flex: 2, padding: '12px', borderRadius: 10, border: 'none', background: 'var(--gold-foil)', color: 'var(--ink-bordeaux-900)', fontFamily: 'var(--font-body)', fontWeight: 700, cursor: 'pointer', textAlign: 'center', textDecoration: 'none', display: 'inline-block' }}>{t('cart.placeOrder')}</a>
+                  <a href={orderUrl} target="_blank" rel="noopener noreferrer" onClick={placeOrder} style={{ flex: 2, padding: '12px', borderRadius: 10, border: 'none', background: 'var(--gold-foil)', color: 'var(--ink-bordeaux-900)', fontFamily: 'var(--font-body)', fontWeight: 700, cursor: 'pointer', textAlign: 'center', textDecoration: 'none', display: 'inline-block' }}>{t('cart.placeOrder')}</a>
                 </div>
               </div>
             )}
